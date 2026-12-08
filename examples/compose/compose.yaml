@@ -78,12 +78,13 @@ services:
       aliasgroup1: http://drive:8081
       server_name: office.example.localhost
       DONT_GEN_SSL_CERT: "true"
-      # ssl.termination: Caddy holds the certificate. content_security_policy: only the Drive's page may frame the
-      # editor. welcome.enable is not a setting of this image; home_mode.enable stays off so connections stay unlimited.
+      # ssl.termination: Caddy holds the certificate. frame_ancestors: the Drive's page may frame the editor. The
+      # container splits this value on spaces, so the origin is one token. welcome.enable is not a setting of this
+      # image; home_mode.enable stays off so connections stay unlimited.
       extra_params: >-
         --o:ssl.enable=false
         --o:ssl.termination=true
-        --o:net.content_security_policy=frame-ancestors https://drive.example.localhost
+        --o:net.frame_ancestors=https://drive.example.localhost
         --o:admin_console.enable=false
         --o:home_mode.enable=false
         --o:logging.level=warning
