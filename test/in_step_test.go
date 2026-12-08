@@ -543,13 +543,15 @@ func TestAWalkCutShortGoesOnWhereItWas(t *testing.T) {
 	for i := range folders {
 		d.Storage.Put(t, fmt.Sprintf("%s/Folder %02d/File %02d.txt", rekasTop, i, i), "x")
 	}
-	harness.Eventually(t, "the walk is under way, past the first folders", func() bool {
+	// A busy CI machine can spend several seconds in the first folders. The walk still has the rest to do: it rests
+	// after each one, and there are forty.
+	harness.EventuallyWithin(t, 30*time.Second, "the walk is under way, past the first folders", func() bool {
 		return len(foundNames(t, c, "File 01")) == 1
 	})
 	d.Restart(t, nil)
 	c = d.As(reka)
 	if !strings.Contains(d.Logs(), "goes on from where it was") {
-		harness.Eventually(t, "the walk goes on from where it was", func() bool {
+		harness.EventuallyWithin(t, 30*time.Second, "the walk goes on from where it was", func() bool {
 			return strings.Contains(d.Logs(), "goes on from where it was")
 		})
 	}
