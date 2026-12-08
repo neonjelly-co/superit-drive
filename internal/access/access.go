@@ -24,13 +24,14 @@
 //     take it away: the role someone has at an item is the highest of what they were given on it, on every folder
 //     above it and on the place, and what the place gives them by itself (owner, project admin). RoleAt computes it.
 //   - A viewer may open, download (a file, or a folder with everything in it as one zip, the top folder included) and
-//     see who has access; an editor may also upload and make folders in it, and share it further. Only managers decide
-//     who has access to a shared folder as a whole, and only they may delete it.
+//     see who has access; an editor may also upload and make folders in it, change the contents of a file (Edit), and
+//     share it further. Only managers decide who has access to a shared folder as a whole, and only they may delete it.
 //   - Renaming, moving, deleting and restoring an item change the folder it is in (or goes back to), so they need the
 //     right to put things into that folder, as an upload does: someone given one folder or file works inside it, but
 //     cannot rename it, take it out of the folder it is in, or put it back into one they cannot add to, and so never
-//     learns what else is in a folder they were not given. Restoring also needs the right to see the place's whole
-//     trash, or to be the one who put the item there.
+//     learns what else is in a folder they were not given. Changing a file's contents does not: an editor of the file
+//     may save it without being able to add to the folder it is in. Restoring also needs the right to see the place's
+//     whole trash, or to be the one who put the item there.
 //   - A shared folder in the trash can only be restored, by a manager.
 //   - A "My files" whose owner has left the member list is held: nobody may do anything in it. A project admin may hand
 //     it, as a whole, to another member (HandOverHeld), or delete it for good (DeleteHeld): both act on its top folder
@@ -150,7 +151,8 @@ const (
 	NoRole Role = ""
 	// Viewer may open and download, and see who has access.
 	Viewer Role = "viewer"
-	// Editor may also upload, make folders, rename, move and delete, see and restore from the trash, and share further.
+	// Editor may also upload, make folders, change a file's contents, rename, move and delete, see and restore from the
+	// trash, and share further.
 	Editor Role = "editor"
 	// Manager may also decide who has access to a shared folder as a whole, and delete it. It is given only on a shared
 	// folder as a whole.
@@ -314,6 +316,10 @@ const (
 	// Download is reading content: a file's, or everything in a folder (the place's top folder, or a folder item) as
 	// one zip. Access only widens down the tree, so whoever may download a folder may download everything in it.
 	Download Action = "download"
+	// Edit is changing the contents of a file in place: a save from the office editor. It concerns an item, and needs
+	// being an editor of that item, not the right to add to the folder it is in. It never creates, renames, moves or
+	// deletes anything, and the old bytes are not kept. A viewer may not, and neither may a guest or a visitor.
+	Edit Action = "edit"
 	// Upload is putting a new file into a folder (the top folder, or a folder item), which can replace a file there
 	// (the replaced one goes to the trash), or keep both under a new name. Moving something into a folder needs it too.
 	// Every request of a resumable upload (starting it, each part, finishing and cancelling it) is an upload into its
@@ -416,7 +422,7 @@ const (
 )
 
 // InAPlace is every action a member may do in a place, in the order an interface lists them.
-var InAPlace = []Action{List, Download, Upload, MakeFolder, Rename, Move, MoveOut, MoveIn, Delete, SeeTrash, Restore,
+var InAPlace = []Action{List, Download, Edit, Upload, MakeFolder, Rename, Move, MoveOut, MoveIn, Delete, SeeTrash, Restore,
 	SeeAccess, Share, MakeLink, ManageLink, InviteGuest, ManageAccess, SwitchSharingOutside, DeleteSharedFolder, RestoreSharedFolder,
 	HandOverHeld, DeleteHeld}
 
@@ -711,7 +717,7 @@ var atItem = map[Role]map[Action]bool{
 
 var (
 	asViewer = actions(List, Download, SeeAccess)
-	asEditor = actions(List, Download, SeeAccess, Upload, MakeFolder, Rename, Move, Delete, Restore, Share)
+	asEditor = actions(List, Download, Edit, SeeAccess, Upload, MakeFolder, Rename, Move, Delete, Restore, Share)
 )
 
 // RoleAt is the person's role at place: at the last item of its path, or in its top folder when the path is empty.

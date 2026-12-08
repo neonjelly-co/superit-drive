@@ -227,7 +227,7 @@ func TestAnEditorWorksInsideWhatTheyWereGivenAndSharesItFurther(t *testing.T) {
 	if l.Role != "editor" || !slices.Contains(l.Can, "upload") || !slices.Contains(l.Can, "make-folder") || slices.Contains(l.Can, "see-trash") {
 		t.Fatalf("Dóra's Clients: role %q, can %q", l.Role, l.Can)
 	}
-	if got := named(t, l.Items, "Price list.pdf").Can; !slices.Equal(got, []string{"list", "download", "upload", "make-folder", "rename", "move", "delete", "see-access", "share", "make-link", "manage-link", "invite-guest"}) {
+	if got := named(t, l.Items, "Price list.pdf").Can; !slices.Equal(got, []string{"list", "download", "edit", "upload", "make-folder", "rename", "move", "delete", "see-access", "share", "make-link", "manage-link", "invite-guest"}) {
 		t.Fatalf("what Dóra may do with Price list.pdf: %q", got)
 	}
 	uploadedInto(t, o, x.place, x.bakery.ID, "Invoice.pdf", []byte("from Dóra"))
@@ -723,6 +723,7 @@ func TestSomeoneGivenPartOfAPlaceCannotTellWhatTheyWereNotGivenFromNothing(t *te
 			"POST /api/places/{place}/items/{item}/folders":                 {"POST", at("/api/places/%d/items/%d/folders", x.place, item), `{"name":"Planted"}`},
 			"GET /api/places/{place}/items/{item}/download":                 {"GET", downloadPath(x.place, item), ""},
 			"GET /api/places/{place}/items/{item}/open":                     {"GET", openPath(x.place, item), ""},
+			"POST /api/places/{place}/items/{item}/office":                  {"POST", at("/api/places/%d/items/%d/office", x.place, item), ""},
 			"POST /api/places/{place}/items/{item}/rename":                  {"POST", at("/api/places/%d/items/%d/rename", x.place, item), `{"name":"Renamed"}`},
 			"POST /api/places/{place}/items/{item}/move":                    {"POST", at("/api/places/%d/items/%d/move", x.place, item), fmt.Sprintf(`{"to":%d}`, x.bakery.ID)},
 			"GET /api/places/{place}/items/{item}/move":                     {"GET", at("/api/places/%d/items/%d/move?to=%d", x.place, item, x.bakery.ID), ""},
@@ -747,8 +748,8 @@ func TestSomeoneGivenPartOfAPlaceCannotTellWhatTheyWereNotGivenFromNothing(t *te
 		}
 		return c.Do(t, t2.method, t2.path, body)
 	}
-	if n := len(tries(0)) + len(uploadTries("")); n != 29 {
-		t.Fatalf("the test tries %d routes that take an item or an upload; internal/server/server_test.go lists 29", n)
+	if n := len(tries(0)) + len(uploadTries("")); n != 30 {
+		t.Fatalf("the test tries %d routes that take an item or an upload; internal/server/server_test.go lists 30", n)
 	}
 	none := tries(nowhere)
 	notGiven := map[string]int64{

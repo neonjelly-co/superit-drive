@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { FolderOpen, FolderPlus, FolderUp, Plus, ShieldCheck, Trash2, Upload, Users, X } from "lucide-react";
+import { FileSpreadsheet, FileText, FolderOpen, FolderPlus, FolderUp, Plus, Presentation, ShieldCheck, Trash2, Upload, Users, X } from "lucide-react";
+import type { OfficeKind } from "../office";
 import { type MouseEvent, useEffect, useRef } from "react";
 import { api, type Place } from "../api";
 import { formatCapacity, formatSize } from "../format";
@@ -26,6 +27,8 @@ type Props = {
 	onUpload?: (chosen: Chosen[]) => void;
 	/** Called for "New folder"; undefined while there is no folder to make one in (such as in the trash). */
 	onNewFolder?: () => void;
+	/** Called for a new document, spreadsheet or presentation; undefined while editing is off or uploading is not allowed. */
+	onNewOffice?: (kind: OfficeKind) => void;
 	/** Called for "New shared folder". */
 	onNewSharedFolder: () => void;
 	/** True for a project admin: "Sharing and space", what they oversee. */
@@ -45,7 +48,7 @@ type Props = {
  * files and photos; a whole folder is offered only where the browser can choose one.
  */
 export function Sidebar(props: Props) {
-	const { project, where, go, sharedFolders, inShared, onUpload, onNewFolder, onNewSharedFolder, oversees, open, onClose } = props;
+	const { project, where, go, sharedFolders, inShared, onUpload, onNewFolder, onNewOffice, onNewSharedFolder, oversees, open, onClose } = props;
 	const chooser = useRef<HTMLInputElement>(null);
 	const folderChooser = useRef<HTMLInputElement>(null);
 	const panel = useRef<HTMLElement>(null);
@@ -138,6 +141,19 @@ export function Sidebar(props: Props) {
 					<Button className="justify-start" disabled={!onNewFolder} onClick={onNewFolder && pick(onNewFolder)}>
 						<FolderPlus aria-hidden /> {t.sidebar.newFolder}
 					</Button>
+					{onNewOffice && (
+						<>
+							<Button className="justify-start" onClick={pick(() => onNewOffice("document"))}>
+								<FileText aria-hidden /> {t.office.document}
+							</Button>
+							<Button className="justify-start" onClick={pick(() => onNewOffice("spreadsheet"))}>
+								<FileSpreadsheet aria-hidden /> {t.office.spreadsheet}
+							</Button>
+							<Button className="justify-start" onClick={pick(() => onNewOffice("presentation"))}>
+								<Presentation aria-hidden /> {t.office.presentation}
+							</Button>
+						</>
+					)}
 				</div>
 				<nav aria-label={t.sidebar.places} className="mt-4 space-y-0.5">
 					<a

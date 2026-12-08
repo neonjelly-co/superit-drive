@@ -164,7 +164,7 @@ func (s *Server) sendHeld(r *http.Request, h *heldAnswer) {
 			s.heldGoing.Add(-n)
 			_ = rc.SetWriteDeadline(time.Now().Add(answerWait))
 			w.Header().Del("Content-Security-Policy") // the page's own, if it set one: the answer is not that page
-			w.Header().Set("Content-Security-Policy", policyFor(r.URL.Path))
+			w.Header().Set("Content-Security-Policy", s.policyFor(r.URL.Path))
 			w.Header().Set("Retry-After", "5")
 			s.refuse(w, r, http.StatusServiceUnavailable, visitorsBusy)
 			if rc.Flush() == nil {

@@ -76,6 +76,20 @@ export const hu: Messages = {
 		sharedHint: "Kattints egy névre a megnyitásához. Ha a sor másik részére kattintasz, a részletei jelennek meg.",
 		sharedHintPhone: "Koppints egy névre a megnyitásához, vagy a ⋯ gombra a részleteiért.",
 	},
+	office: {
+		document: "Dokumentum",
+		spreadsheet: "Táblázat",
+		presentation: "Bemutató",
+		untitledDocument: "Névtelen dokumentum.docx",
+		untitledSpreadsheet: "Névtelen táblázat.xlsx",
+		untitledPresentation: "Névtelen bemutató.pptx",
+		editInBrowser: "Szerkesztés a böngészőben",
+		openInBrowser: "Megnyitás a böngészőben",
+		back: "Vissza",
+		opening: "Megnyitás…",
+		couldNotOpen: "Ezt a fájlt nem lehet megnyitni a böngészőben.",
+		couldNotStart: "A fájlt nem sikerült létrehozni. Próbáld újra.",
+	},
 	views: {
 		searchTitle: (q) => `Keresés: „${q}”`,
 		searchNote:
@@ -202,7 +216,7 @@ export const hu: Messages = {
 	},
 	roles: {
 		viewer: "Megnyithatja és letöltheti.",
-		editor: "Fel is tölthet, átnevezhet, áthelyezhet és törölhet, és tovább is megoszthatja. Ez nem jelenti egy fájl tartalmának módosítását.",
+		editor: "Fel is tölthet, átnevezhet, áthelyezhet és törölhet, tovább is megoszthatja, és a böngészőben módosíthat egy dokumentumot, táblázatot vagy bemutatót.",
 		manager: "Azt is eldöntheti, ki férhet hozzá a közös mappához, és törölheti is.",
 		guestViewer: "Megnyithatja és letöltheti.",
 		guestEditor: "Fel is tölthet, átnevezhet, áthelyezhet és törölhet benne. Tovább nem oszthatja meg.",

@@ -18,6 +18,7 @@ import (
 	"github.com/neonjelly-co/superit-drive/internal/index"
 	"github.com/neonjelly-co/superit-drive/internal/mail"
 	"github.com/neonjelly-co/superit-drive/internal/members"
+	"github.com/neonjelly-co/superit-drive/internal/office"
 	"github.com/neonjelly-co/superit-drive/internal/server"
 	"github.com/neonjelly-co/superit-drive/internal/settings"
 	"github.com/neonjelly-co/superit-drive/internal/storage"
@@ -104,6 +105,16 @@ func Run(ctx context.Context, getenv func(string) string, version string, log *s
 	}()
 	defer func() { stopMail(); <-mailDone }()
 
+	var discovery *office.Watcher
+	officeOn := "off"
+	if s.Office != nil {
+		discovery = office.Watch(ctx, s.Office.DiscoveryURL.String(), log)
+		officeOn = s.Office.URL.String()
+	}
+	var officeConfig *server.OfficeConfig
+	if s.Office != nil {
+		officeConfig = &server.OfficeConfig{Public: s.Office.URL, WOPI: s.Office.WOPIAddress, Discovery: discovery}
+	}
 	srv := server.New(server.Config{
 		ProjectName:  s.ProjectName,
 		Address:      s.Address,
@@ -114,6 +125,7 @@ func Run(ctx context.Context, getenv func(string) string, version string, log *s
 		Mail:         mailer,
 		Interface:    web.Interface(),
 		Log:          log,
+		Office:       officeConfig,
 	})
 
 	// Sends guests the codes they ask for, one at a time, in the background: the page that asks answers at once, the same
@@ -237,8 +249,34 @@ func Run(ctx context.Context, getenv func(string) string, version string, log *s
 		_ = httpServer.Shutdown(shutdown)
 	}()
 
+	if s.Office != nil {
+		wopiLn, err := transfers.Listen(s.Office.WOPIListen)
+		if err != nil {
+			return err
+		}
+		wopiServer := &http.Server{
+			BaseContext:       func(net.Listener) context.Context { return requests },
+			Handler:           srv.WOPIHandler(),
+			ReadHeaderTimeout: 10 * time.Second,
+			MaxHeaderBytes:    MaxHeaderBytes,
+			IdleTimeout:       2 * time.Minute,
+			ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+		}
+		go func() {
+			<-ctx.Done()
+			shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_ = wopiServer.Shutdown(shutdown)
+		}()
+		go func() {
+			if err := wopiServer.Serve(wopiLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Error("the office listener stopped", "error", err)
+			}
+		}()
+	}
+
 	log.Info("listening", "address", ln.Addr().String(), "version", version, "storage", store.Address(),
-		"members", list.Current().Len(), "data", s.DataDir, "mail", mailer.Describe(),
+		"members", list.Current().Len(), "data", s.DataDir, "mail", mailer.Describe(), "office", officeOn,
 		"memoryLimit", strconv.FormatInt(debug.SetMemoryLimit(-1)>>20, 10)+" MiB")
 	if err := httpServer.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
 		return err

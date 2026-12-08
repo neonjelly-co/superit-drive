@@ -40,6 +40,22 @@ type Settings struct {
 	// Rollback is the last time the storage was put back to a snapshot, as whoever runs the Drive declares it; nil when
 	// none is declared.
 	Rollback *Rollback
+	// Office is the online editor, or nil when the Drive offers no editing in the browser.
+	Office *Office
+}
+
+// Office is an online editor the Drive hands files to, so a member can edit a document in the browser. All four
+// settings go together: with DRIVE_OFFICE_URL empty, the Drive runs as it does without an editor.
+type Office struct {
+	// URL is the editor's address as the browser reaches it, such as https://office.example.com.
+	URL *url.URL
+	// DiscoveryURL is where the Drive reads which files the editor opens, such as
+	// http://superit-office:9980/hosting/discovery. It is reached from the Drive, not from the browser.
+	DiscoveryURL *url.URL
+	// WOPIListen is the address the Drive's second listener binds, such as :8081. Only the editor reaches it.
+	WOPIListen string
+	// WOPIAddress is the address the editor uses for that listener, such as http://superit-drive:8081.
+	WOPIAddress *url.URL
 }
 
 // A Rollback is the storage put back to a snapshot: by a project admin, through Superit's dashboard, on Superit's Drive
@@ -118,6 +134,10 @@ var Variables = []Variable{
 	{Name: "DRIVE_MEMBERS_FILE", Required: true, Meaning: "Path of the member list file. Re-read when it changes."},
 	{Name: "DRIVE_DATA_DIR", Required: true, Meaning: "Folder for the index. Set to /data in the container image."},
 	{Name: "DRIVE_LISTEN", Default: ":8080", Meaning: "Address the web server listens on."},
+	{Name: "DRIVE_OFFICE_URL", Meaning: "Address of the online editor as the browser reaches it, such as https://office.example.com. Empty: the Drive offers no editing. https, unless the host is localhost."},
+	{Name: "DRIVE_OFFICE_DISCOVERY_URL", Meaning: "Where the Drive reads the editor's discovery document, such as http://superit-office:9980/hosting/discovery. Set with DRIVE_OFFICE_URL."},
+	{Name: "DRIVE_WOPI_LISTEN", Meaning: "Address the Drive's office listener binds, such as :8081. Only the editor reaches it; it is never published through the reverse proxy. Set with DRIVE_OFFICE_URL."},
+	{Name: "DRIVE_WOPI_ADDRESS", Meaning: "Address the editor uses to reach that listener, such as http://superit-drive:8081. Set with DRIVE_OFFICE_URL."},
 	{Name: "DRIVE_SMTP_HOST", Meaning: "Mail server the Drive sends its mail through (\"shared with you\"), such as smtp.example.com. Empty: the Drive sends no mail, and sharing works without it."},
 	{Name: "DRIVE_SMTP_PORT", Default: "587", Meaning: "Port of the mail server."},
 	{Name: "DRIVE_SMTP_TLS", Meaning: "How the connection to the mail server is encrypted: starttls, implicit (TLS from the first byte) or none. Empty: implicit on port 465, starttls on any other. none only without a login."},
@@ -185,6 +205,7 @@ func FromEnv(getenv func(string) string) (Settings, error) {
 	}
 	s.Mail = r.mail()
 	s.Rollback = r.rollback()
+	s.Office = r.office()
 
 	if err := r.err("the Drive cannot start: "); err != nil {
 		return Settings{}, err
@@ -288,6 +309,50 @@ func (r *reader) mail() Mail {
 		m.From = a
 	}
 	return m
+}
+
+// office reads the online editor. With none of its settings set, the Drive offers no editing; some without the others
+// are refused, so a mistake never passes for "no editor".
+func (r *reader) office() *Office {
+	rawURL, discovery, listen, wopi := r.value("DRIVE_OFFICE_URL"), r.value("DRIVE_OFFICE_DISCOVERY_URL"),
+		r.value("DRIVE_WOPI_LISTEN"), r.value("DRIVE_WOPI_ADDRESS")
+	if rawURL == "" && discovery == "" && listen == "" && wopi == "" {
+		return nil
+	}
+	if rawURL == "" || discovery == "" || listen == "" || wopi == "" {
+		r.problem("DRIVE_OFFICE_URL, DRIVE_OFFICE_DISCOVERY_URL, DRIVE_WOPI_LISTEN and DRIVE_WOPI_ADDRESS go together: set all four, or none")
+		return nil
+	}
+	o := &Office{WOPIListen: listen}
+	u, err := parseAddress(rawURL, false)
+	if err != nil {
+		r.problem("DRIVE_OFFICE_URL " + err.Error())
+	} else if u.Scheme != "https" && !localHost(u.Hostname()) {
+		r.problem("DRIVE_OFFICE_URL must be https, unless its host is localhost")
+	} else {
+		o.URL = u
+	}
+	d, err := parseAddress(discovery, true)
+	if err != nil {
+		r.problem("DRIVE_OFFICE_DISCOVERY_URL " + err.Error())
+	} else {
+		o.DiscoveryURL = d
+	}
+	if _, _, err := net.SplitHostPort(listen); err != nil {
+		r.problem("DRIVE_WOPI_LISTEN must be a listen address, such as :8081")
+	}
+	w, err := parseAddress(wopi, false)
+	if err != nil {
+		r.problem("DRIVE_WOPI_ADDRESS " + err.Error())
+	} else {
+		o.WOPIAddress = w
+	}
+	return o
+}
+
+// localHost says whether host is this computer, where an editor may be reached over http.
+func localHost(host string) bool {
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
 }
 
 // rollback reads the last rollback of the storage. All three settings go together: some without the others are refused,

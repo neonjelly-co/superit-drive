@@ -20,6 +20,8 @@ access_control:
     # Signing in with a password is enough for the Drive. Authelia can also ask for a second factor: two_factor.
     - domain: drive.example.localhost
       policy: one_factor
+    - domain: office.example.localhost
+      policy: one_factor
 
 session:
   cookies:

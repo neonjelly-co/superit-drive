@@ -392,6 +392,36 @@ func TestMoveNeverReplaces(t *testing.T) {
 	}
 }
 
+// Replace is the same move, with Overwrite: T, so a file already at the new place is replaced.
+func TestReplaceOverwrites(t *testing.T) {
+	cases := []struct {
+		status int
+		want   error
+	}{
+		{http.StatusCreated, nil},
+		{http.StatusNoContent, nil},
+		{http.StatusPreconditionFailed, ErrExists},
+		{http.StatusNotFound, ErrNotFound},
+		{http.StatusConflict, ErrNotFound},
+		{http.StatusUnauthorized, ErrUnauthorized},
+		{http.StatusForbidden, errOther},
+	}
+	for _, c := range cases {
+		var overwrite string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			overwrite = r.Header.Get("Overwrite")
+			w.WriteHeader(c.status)
+		}))
+		base, _ := url.Parse(srv.URL)
+		err := New(base, "u", "p", "/drive").Replace(context.Background(), "My files/r/new.docx", "My files/r/Report.docx")
+		srv.Close()
+		checkErr(t, strconv.Itoa(c.status), err, c.want)
+		if overwrite != "T" {
+			t.Errorf("%d: Overwrite %q, want T", c.status, overwrite)
+		}
+	}
+}
+
 // A folder is moved by its address with a trailing slash, to an address without one. How Apache answers each case
 // was measured on the stand-in storage (test/webdav): a file already at the new place is 412, a folder there is a
 // redirect without a Location, a folder addressed as a file is a redirect to its address with a slash, a missing

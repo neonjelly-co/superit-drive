@@ -55,6 +55,7 @@ export type Rollback = {
 export type Action =
 	| "list"
 	| "download"
+	| "edit"
 	| "upload"
 	| "make-folder"
 	| "rename"
@@ -556,6 +557,14 @@ const sessionPath = (placeId: number, id: string) => `${base}/places/${placeId}/
 
 export const api = {
 	me: () => call<Me>("GET", `${base}/me`),
+	/** Whether documents can be edited in the browser, and which extensions open there. */
+	office: () => call<{ available: boolean; extensions: string[] }>("GET", `${base}/office`),
+	/** What the editor page posts into the editor for one file. */
+	openInOffice: (placeId: number, itemId: number) =>
+		call<{ editorUrl: string; accessToken: string; accessTokenTtl: number; canWrite: boolean; name: string }>(
+			"POST",
+			`${base}/places/${placeId}/items/${itemId}/office`,
+		),
 	members: () => call<{ members: Member[] }>("GET", `${base}/members`).then((r) => r.members),
 	/** My files first, then every shared folder the person has a role on. */
 	places: () => call<{ places: Place[] }>("GET", `${base}/places`).then((r) => r.places),

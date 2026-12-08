@@ -41,6 +41,7 @@ The rest is in [`docs/`](docs/):
 | [Sharing](docs/sharing.md) | Shared folders and who may do what, moving into a shared folder, sharing outside the project switched off, what a project admin oversees, and what happens when a member is removed. |
 | [Public links and guests](docs/public-links-and-guests.md) | Public links, upload-only links, and guests invited by email address. |
 | [Using the Drive](docs/using-the-drive.md) | Opening files in the browser, search, selecting several, the phone layout, and languages. |
+| [Office documents](docs/office.md) | Editing documents, spreadsheets and presentations in the browser, with Collabora. |
 | [Running the Drive](docs/operations.md) | Running it yourself, checking a WebDAV server, a worked example with Caddy and Authelia, mail, and large transfers and the memory figure. |
 | [Develop](docs/development.md) | Building, the tests, running it locally, the image, the repository layout, and releases. |
 

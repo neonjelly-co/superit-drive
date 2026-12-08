@@ -1,5 +1,6 @@
 import { api, type Item } from "../api";
 import { t } from "../i18n";
+import { officeHref, useOfficeFile } from "../office";
 
 const nameLink = "truncate font-medium underline-offset-4 hover:underline focus-visible:underline";
 
@@ -9,6 +10,14 @@ const nameLink = "truncate font-medium underline-offset-4 hover:underline focus-
  * address that always sends it to be saved. The row it is in is not selected by the click.
  */
 export function FileLink({ placeId, item }: { placeId: number; item: Item }) {
+	const office = useOfficeFile(item.name);
+	if (office) {
+		return (
+			<a href={officeHref(placeId, item.id)} title={t.office.editInBrowser} onClick={(e) => e.stopPropagation()} className={nameLink}>
+				{item.name}
+			</a>
+		);
+	}
 	if (item.opens) {
 		return (
 			<a

@@ -165,10 +165,10 @@ func TestNamesCannotChangeWhereTheMailGoes(t *testing.T) {
 	if !slices.Equal(got.to, []string{"dora@example.com"}) || got.header.Get("Bcc") != "" || len(got.header["To"]) != 1 {
 		t.Fatalf("the mail went to %q, with headers %v", got.to, got.header)
 	}
-	if want := "Sly  Bcc: evil@example.com    Injected body shared “=?utf-8?q?Fake?= “quoted” Árvíztűrő.pdf” with you"; got.subject != want {
+	if want := "Sly Bcc: evil@example.com Injected body shared “=?utf-8?q?Fake?= “quoted” Árvíztűrő.pdf” with you"; got.subject != want {
 		t.Fatalf("subject %q, want %q", got.subject, want)
 	}
-	if strings.Contains(got.body, "\nInjected body") || strings.Contains(got.body, "\nBcc") || !strings.HasPrefix(got.body, "Sly  Bcc: evil@example.com    Injected body shared the file") {
+	if strings.Contains(got.body, "\nInjected body") || strings.Contains(got.body, "\nBcc") || !strings.HasPrefix(got.body, "Sly Bcc: evil@example.com Injected body shared the file") {
 		t.Fatalf("the name broke a line:\n%s", got.body)
 	}
 	// Every header line is one header or a folded part of one.

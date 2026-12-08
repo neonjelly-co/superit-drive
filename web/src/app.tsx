@@ -33,6 +33,7 @@ import { UploadsPanel } from "./components/uploads-panel";
 import { Wordmark } from "./components/wordmark";
 import { t } from "./i18n";
 import { hrefOf, useWhere, type Where } from "./location";
+import { createOfficeFile, type OfficeKind, officeHref, setOfficeExtensions } from "./office";
 import { freeName } from "./names";
 import { useNarrow } from "./narrow";
 import { droppedFiles, useUploads } from "./uploads";
@@ -83,6 +84,10 @@ export function App() {
 	const queryClient = useQueryClient();
 	const narrow = useNarrow();
 	const me = useQuery({ queryKey: ["me"], queryFn: api.me });
+	const office = useQuery({ queryKey: ["office"], queryFn: api.office, staleTime: 60_000 });
+	useEffect(() => {
+		if (office.data) setOfficeExtensions(office.data.extensions);
+	}, [office.data]);
 	const places = useQuery({ queryKey: ["places"], queryFn: api.places });
 	const members = useQuery({ queryKey: ["members"], queryFn: api.members });
 	const [where, go] = useWhere();
@@ -598,6 +603,15 @@ export function App() {
 				inShared={inPart}
 				onUpload={canUpload ? uploads.add : undefined}
 				onNewFolder={inFiles && can.includes("make-folder") ? () => setDialog("new-folder") : undefined}
+				onNewOffice={
+					inFiles && office.data?.available && can.includes("upload")
+						? (kind: OfficeKind) => {
+								void createOfficeFile(placeId as number, folderId, kind)
+									.then((id) => window.location.assign(officeHref(placeId as number, id)))
+									.catch((e: unknown) => say({ text: e instanceof ApiError ? e.message : t.office.couldNotStart, failed: true }));
+							}
+						: undefined
+				}
 				onNewSharedFolder={() => setDialog("new-shared-folder")}
 				oversees={me.data?.can?.includes("oversee")}
 				open={narrow && menuOpen}

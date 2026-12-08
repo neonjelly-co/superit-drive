@@ -47,8 +47,8 @@ func bodyFor(method, body string) io.Reader {
 // examplePath turns a route pattern into an address that matches it.
 func examplePath(pattern string) string {
 	_, p, _ := strings.Cut(pattern, " ")
-	return strings.NewReplacer("{$}", "", "{place}", "1", "{item}", "1", "{member}", "u-reka", "{file...}", "x.js",
-		"{upload}", "0123456789abcdef0123456789abcdef", "{token}", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "{guest}", "1").Replace(p)
+	return strings.NewReplacer("{$}", "", "{place}", "1", "{item}", "1", "{member}", "u-reka", "{file...}", "x.js", "{rest...}", "1/2",
+		"{upload}", "0123456789abcdef0123456789abcdef", "{token}", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "{guest}", "1", "{name}", "blank.docx").Replace(p)
 }
 
 // memberRoutes are the routes outside the public prefix: every one of them needs a member signed in.
@@ -111,6 +111,7 @@ var placeRoutesTriedByAnOutsider = []string{
 	"PUT /api/places/{place}/uploads/{upload}",
 	"POST /api/places/{place}/uploads/{upload}/finish",
 	"DELETE /api/places/{place}/uploads/{upload}",
+	"POST /api/places/{place}/items/{item}/office",
 }
 
 func TestEveryRouteWithAPlaceIsTriedByAnOutsider(t *testing.T) {
@@ -164,6 +165,7 @@ var itemRoutesTriedWithPartOfAPlace = []string{
 	"PUT /api/places/{place}/uploads/{upload}",
 	"POST /api/places/{place}/uploads/{upload}/finish",
 	"DELETE /api/places/{place}/uploads/{upload}",
+	"POST /api/places/{place}/items/{item}/office",
 }
 
 func TestEveryRouteWithAnItemIsTriedWithPartOfAPlace(t *testing.T) {

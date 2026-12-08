@@ -34,6 +34,13 @@ func (s *Server) routes() []route {
 		{pattern: "GET /{$}", action: access.Enter, serve: s.serveInterface},
 		{pattern: "GET /assets/{file...}", action: access.Enter, serve: s.serveAsset},
 		{pattern: "GET /favicon.svg", action: access.Enter, serve: s.serveAsset},
+		{pattern: "GET /templates/{name}", action: access.Enter, serve: s.serveTemplate},
+		// The editor page. The file it opens is decided by the API, not by this address, so it names no place.
+		{pattern: "GET /edit/{rest...}", action: access.Enter, serve: s.serveInterface},
+
+		// Whether editing in the browser is available, and which kinds of file open there.
+		{pattern: "GET /api/office", action: access.Enter, serve: s.officeStatus},
+		{pattern: "POST /api/places/{place}/items/{item}/office", action: access.Download, place: "place", item: "item", serve: s.openInOffice},
 
 		// The API the interface calls.
 		{pattern: "GET /api/me", action: access.Enter, serve: s.me},
@@ -884,6 +891,21 @@ func (s *Server) serveInterface(w http.ResponseWriter, r *http.Request, _ call) 
 	}
 	w.Header().Set("Cache-Control", "no-cache")
 	http.ServeFileFS(w, r, s.ui, "index.html")
+}
+
+// serveTemplate serves one of the blank office files the interface starts a new document from. Anything else is not there.
+func (s *Server) serveTemplate(w http.ResponseWriter, r *http.Request, c call) {
+	switch r.PathValue("name") {
+	case "blank.docx", "blank.xlsx", "blank.pptx":
+	default:
+		s.notFound(w, r, c)
+		return
+	}
+	if s.ui == nil {
+		s.notFound(w, r, c)
+		return
+	}
+	s.serveFile(w, r, c, "templates/"+r.PathValue("name"))
 }
 
 // serveAsset serves one of the interface's files. Files under assets/ have their content's hash in their name, so a

@@ -38,6 +38,7 @@ import (
 	"github.com/neonjelly-co/superit-drive/internal/index"
 	"github.com/neonjelly-co/superit-drive/internal/mail"
 	"github.com/neonjelly-co/superit-drive/internal/members"
+	"github.com/neonjelly-co/superit-drive/internal/office"
 	"github.com/neonjelly-co/superit-drive/internal/seldom"
 	"github.com/neonjelly-co/superit-drive/internal/text"
 	"github.com/neonjelly-co/superit-drive/internal/transfers"
@@ -59,6 +60,19 @@ type Config struct {
 	// Interface is the built interface (index.html and assets/).
 	Interface fs.FS
 	Log       *slog.Logger
+	// Office is the online editor, or nil when the Drive offers no editing. Discovery is kept current by whoever
+	// started the Drive.
+	Office *OfficeConfig
+}
+
+// OfficeConfig is an online editor the Drive hands files to.
+type OfficeConfig struct {
+	// Public is the editor's address as the browser reaches it.
+	Public *url.URL
+	// WOPI is the address the editor uses to reach this Drive's office listener.
+	WOPI *url.URL
+	// Discovery is the latest discovery document, or nil when none has been read.
+	Discovery interface{ Current() *office.Discovery }
 }
 
 // Server answers the Drive's HTTP requests.
@@ -93,6 +107,9 @@ type Server struct {
 	asking   map[string]bool
 	// sendPolicy is the Content-Security-Policy of an upload-only link's page (sendin.go).
 	sendPolicy string
+	// office is the online editor, nil when editing is off. officeKey signs the tokens it is given.
+	office    *OfficeConfig
+	officeKey []byte
 	// The log's lines that anyone can cause, each written at most once in seldom.Each: a change refused for its Origin
 	// (logRefusedChange); and, of the asks for a sign-in link, that some were dropped (askForCode), that one came too
 	// soon after a link was sent to its guest, and that too many links were sent to everyone (sendCode).
@@ -120,7 +137,9 @@ func New(c Config) *Server {
 		refusedChanges: seldom.Every(seldom.Each), codesDropped: seldom.Every(seldom.Each),
 		codesTooSoon: seldom.Every(seldom.Each), codesTooMany: seldom.Every(seldom.Each),
 		invitationMails: newMailCount(invitationMailsPerHour, time.Hour),
-		sharedMails:     newMailCount(sharedMailsPerHour, time.Hour)}
+		sharedMails:     newMailCount(sharedMailsPerHour, time.Hour),
+		office:          c.Office,
+		officeKey:       office.Key(c.HeaderSecret)}
 	if c.Address != nil {
 		s.origin = originOf(c.Address)
 	}
@@ -280,7 +299,18 @@ func (s *Server) Handler() http.Handler {
 		}
 		visitors.ServeHTTP(w, r)
 	}))
-	return securityHeaders(s.bodies(mux))
+	return s.securityHeaders(s.bodies(mux))
+}
+
+// WOPIHandler answers the online editor, and nothing else. It is served on its own listener, which only the editor
+// can reach: the reverse proxy never opens it, and this handler is not mounted on the members' listener. A request
+// here carries an access token, never the sign-in headers, which are ignored.
+func (s *Server) WOPIHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /wopi/files/{file}", s.wopiCheckFileInfo)
+	mux.HandleFunc("GET /wopi/files/{file}/contents", s.wopiGetFile)
+	mux.HandleFunc("POST /wopi/files/{file}/contents", s.wopiPutFile)
+	return mux
 }
 
 // visitorsMethod says whether a visitor's route has the one method it may: GET, which only reads, for all but sending a
@@ -641,7 +671,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 // nothing at all runs or loads but the page's own style (visitors.go). The guests' pages run the interface's own
 // script, under the members' policy, and send a Referer only to the Drive itself (so that their changes carry the
 // Drive's Origin, which no-referrer would make null).
-func securityHeaders(next http.Handler) http.Handler {
+func (s *Server) securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
@@ -654,18 +684,28 @@ func securityHeaders(next http.Handler) http.Handler {
 				h.Set("Referrer-Policy", "no-referrer")
 			}
 		}
-		h.Set("Content-Security-Policy", policyFor(r.URL.Path))
+		h.Set("Content-Security-Policy", s.policyFor(r.URL.Path))
 		next.ServeHTTP(w, r)
 	})
 }
 
 // policyFor is the Content-Security-Policy of an answer at path, unless it is a page that sets its own: the
-// visitors' under the public prefix, the members' anywhere else (the guests' part of the prefix included).
-func policyFor(path string) string {
+// visitors' under the public prefix, the editor page's (which may frame the office editor), the members' anywhere
+// else (the guests' part of the prefix included).
+func (s *Server) policyFor(path string) string {
 	if underPublicPrefix(path) && !underGuestPrefix(path) {
 		return visitorPolicy
 	}
+	if strings.HasPrefix(path, "/edit/") && s.office != nil && s.office.Public != nil {
+		return editorPolicy(originOf(s.office.Public))
+	}
 	return memberPolicy
+}
+
+// editorPolicy is the editor page's policy: the members' policy, and the office editor may be framed and posted to.
+func editorPolicy(origin string) string {
+	return "default-src 'self'; base-uri 'none'; form-action 'self' " + origin + "; frame-src " + origin +
+		"; frame-ancestors 'none'; object-src 'none'"
 }
 
 // memberPolicy is the Content-Security-Policy of the interface's pages, the members' and the guests': nothing but the

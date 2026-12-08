@@ -21,7 +21,7 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
-    depends_on: [authelia, drive]
+    depends_on: [authelia, drive, collabora]
 
   authelia:
     image: authelia/authelia:4.39.28
@@ -57,11 +57,37 @@ services:
       DRIVE_SMTP_USER: ${DRIVE_SMTP_USER:-}
       DRIVE_SMTP_PASSWORD: ${DRIVE_SMTP_PASSWORD:-}
       DRIVE_MAIL_FROM: ${DRIVE_MAIL_FROM:-}
+      # Collabora, on this example's network. Without these four the Drive offers no editing. See docs/office.md.
+      DRIVE_OFFICE_URL: https://office.example.localhost
+      DRIVE_OFFICE_DISCOVERY_URL: http://collabora:9980/hosting/discovery
+      DRIVE_WOPI_LISTEN: ":8081"
+      DRIVE_WOPI_ADDRESS: http://drive:8081
     volumes:
       # The folder holding the member list, not the file: a file mount would not see the file replaced.
       - ./members:/members:ro
       - drive-data:/data
-    depends_on: [storage]
+    depends_on: [storage, collabora]
+
+  # Collabora Online CODE, the editor for documents, spreadsheets and presentations. It reaches the Drive's office
+  # listener on this network (drive:8081), which is not published to the host. Caddy serves it at
+  # office.example.localhost, behind the same sign-in as the Drive. See docs/office.md.
+  collabora:
+    image: collabora/code:26.04.6.2.1
+    restart: unless-stopped
+    environment:
+      aliasgroup1: http://drive:8081
+      server_name: office.example.localhost
+      DONT_GEN_SSL_CERT: "true"
+      # ssl.termination: Caddy holds the certificate. content_security_policy: only the Drive's page may frame the
+      # editor. welcome.enable is not a setting of this image; home_mode.enable stays off so connections stay unlimited.
+      extra_params: >-
+        --o:ssl.enable=false
+        --o:ssl.termination=true
+        --o:net.content_security_policy=frame-ancestors https://drive.example.localhost
+        --o:admin_console.enable=false
+        --o:home_mode.enable=false
+        --o:logging.level=warning
+        --o:num_prespawn_children=1
 
   # A stand-in WebDAV server so that the example runs as it is: Apache with mod_dav, from this repository's tests,
   # with the example login drive / drive-test-password. For real use, delete this service (and the Drive's

@@ -598,7 +598,14 @@ func (c *Client) Read(ctx context.Context, p string, r *Range, ifRange string) (
 // Overwrite: F, and returns ErrExists when something is at to. ErrNotFound means there is no file at from (a folder
 // there included), or the folder above to is missing.
 func (c *Client) Move(ctx context.Context, from, to string) error {
-	return c.move(ctx, from, to, c.fileURL(from))
+	return c.move(ctx, from, to, c.fileURL(from), false)
+}
+
+// Replace moves the file at from onto to, replacing a file already there. It sends Overwrite: T. A folder at to is
+// not replaced: that answer is ErrExists, as a redirect is. ErrNotFound means there is no file at from, or the folder
+// above to is missing.
+func (c *Client) Replace(ctx context.Context, from, to string) error {
+	return c.move(ctx, from, to, c.fileURL(from), true)
 }
 
 // MoveFolder moves the folder at from, with everything in it, to to, on the server. Like Move, it never replaces
@@ -612,10 +619,10 @@ func (c *Client) MoveFolder(ctx context.Context, from, to string) error {
 	if len(escapeSegments(from)) == 0 {
 		return errors.New("the Drive's own folder on the storage is never moved")
 	}
-	return c.move(ctx, from, to, c.folderURL(from))
+	return c.move(ctx, from, to, c.folderURL(from), false)
 }
 
-func (c *Client) move(ctx context.Context, from, to string, source *url.URL) error {
+func (c *Client) move(ctx context.Context, from, to string, source *url.URL, overwrite bool) error {
 	if err := checkPath(from); err != nil {
 		return err
 	}
@@ -627,7 +634,11 @@ func (c *Client) move(ctx context.Context, from, to string, source *url.URL) err
 		return err
 	}
 	req.Header.Set("Destination", c.fileURL(to).String())
-	req.Header.Set("Overwrite", "F")
+	flag := "F"
+	if overwrite {
+		flag = "T"
+	}
+	req.Header.Set("Overwrite", flag)
 	res, err := c.change.Do(req)
 	if err != nil {
 		return fmt.Errorf("moving %q on the storage: %w", from, err)

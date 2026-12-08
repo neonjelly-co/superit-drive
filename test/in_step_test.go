@@ -409,12 +409,12 @@ func TestTheTrashAndTheHiddenFoldersOnTheStorage(t *testing.T) {
 
 	// Entries put there directly: one holding one file shows; one holding two things, and a folder not named as an
 	// entry, do not.
-	d.Storage.Put(t, rekasTrash+"/2026-11-01 0badf00d/Gift.txt", "from outside")
-	d.Storage.Put(t, rekasTrash+"/2026-11-02 0badf00d/One.txt", "one")
-	d.Storage.Put(t, rekasTrash+"/2026-11-02 0badf00d/Two.txt", "two")
+	d.Storage.Put(t, rekasTrash+"/2026-12-06 0badf00d/Gift.txt", "from outside")
+	d.Storage.Put(t, rekasTrash+"/2026-12-07 0badf00d/One.txt", "one")
+	d.Storage.Put(t, rekasTrash+"/2026-12-07 0badf00d/Two.txt", "two")
 	d.Storage.Put(t, rekasTrash+"/Not an entry/Note.txt", "note")
 	trash := trashOf(t, c, placeID)
-	if len(trash) != 2 || trash[0].ID != b.ID || trash[1].Name != "Gift.txt" || trash[1].Deleted.Format("2006-01-02") != "2026-11-01" || len(trash[1].From) != 0 {
+	if len(trash) != 2 || trash[0].ID != b.ID || trash[1].Name != "Gift.txt" || trash[1].Deleted.Format("2006-01-02") != "2026-12-06" || len(trash[1].From) != 0 {
 		t.Fatalf("the trash lists %+v", trash)
 	}
 	gift := restored(t, c, placeID, trash[1].ID)
@@ -465,7 +465,7 @@ func TestNothingOnTheStorageMakesAPlaceOrGivesAccess(t *testing.T) {
 	d.Storage.Put(t, "Shared folders/Secret Plans/Plans.txt", "plans")
 	d.Storage.Put(t, "My files/dora@example.com/Hers.txt", "not a member yet")
 	d.Storage.Put(t, "My files/bence@example.com/.superit-drive/storage-id", "his own file")
-	d.Storage.Put(t, "My files/bence@example.com/.superit-drive/trash/2026-11-01 0badf00d/Old.txt", "his own file")
+	d.Storage.Put(t, "My files/bence@example.com/.superit-drive/trash/2026-12-06 0badf00d/Old.txt", "his own file")
 	d.Storage.PutEscaped(t, "My%20files/bence%40example.com/Line%0Abreak.txt", "a name with a line break")
 	d.Storage.PutEscaped(t, "My%20files/bence%40example.com/Bad%FFname.txt", "a name that is not text")
 	d.Storage.Put(t, "My files/bence@example.com/Fine.txt", "fine")

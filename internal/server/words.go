@@ -24,6 +24,7 @@ var (
 	wentWrong = text.M("Something went wrong in the Drive. Try again in a moment.",
 		"Valami hiba történt a Drive-ban. Próbáld újra egy kis idő múlva.")
 	nothingHere = text.M("There is nothing at this address.", "Ezen a címen nincs semmi.")
+	noEditor    = text.M("This file cannot be edited in the browser.", "Ezt a fájlt nem lehet a böngészőben szerkeszteni.")
 	unreadable  = text.M("The Drive could not read this request.", "A Drive nem tudta értelmezni ezt a kérést.")
 	noInterface = text.M("The interface was not built into this Drive. Build it with `make build`.",
 		"Ebbe a Drive-ba nem került bele a felület. Építsd meg a `make build` paranccsal.")

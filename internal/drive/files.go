@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -26,6 +28,9 @@ var (
 	ErrFull = errors.New("the storage is full")
 	// ErrCutOff: the upload ended before the whole file arrived. Nothing was stored.
 	ErrCutOff = errors.New("the upload was cut off")
+	// ErrChanged: the file on the storage is newer than the copy a save was made from, so replacing it would overwrite
+	// a change made since. Nothing is replaced.
+	ErrChanged = errors.New("the file changed since it was read")
 )
 
 // A Taken error says that something called Name is already where a file or folder was to go, and whether it is a
@@ -259,6 +264,140 @@ func suffixed(name, suffix string, folder bool) string {
 		stem = stem[:len(stem)-size]
 	}
 	return stem + suffix + ext
+}
+
+// Save replaces the contents of the file it with body (exactly size bytes), keeping the item: its id, name, grants and
+// links stay. The bytes go to the uploads folder first, as an upload's do; then the place is held, decide is asked
+// again, and the file is replaced on the storage in one MOVE. unchanged is the file's changed time as the editor last
+// read it: when the storage holds a newer one, it is ErrChanged and nothing is replaced. The old bytes are not kept.
+func (d *Drive) Save(ctx context.Context, p index.Place, it index.Item, body io.Reader, size int64, unchanged time.Time,
+	by By, decide func(context.Context) (index.Place, index.Item, error)) (index.Item, error) {
+	if it.Folder {
+		return index.Item{}, ErrNotAFile
+	}
+	if _, ok := itemPath(p, it); !ok {
+		return index.Item{}, ErrGone
+	}
+	if err := d.makeUploadsFolder(ctx); err != nil {
+		return index.Item{}, err
+	}
+	partial := partialOf(newUploadID())
+	from := &bodyReader{r: body}
+	err := d.storage.Put(ctx, partial, from, size)
+	switch {
+	case from.err != nil:
+		d.removePartial(ctx, partial)
+		return index.Item{}, fmt.Errorf("%w: %w", ErrCutOff, from.err)
+	case errors.Is(err, storage.ErrFull):
+		return index.Item{}, ErrFull
+	case err != nil:
+		return index.Item{}, storageError(err)
+	}
+	saved, err := d.savedInPlace(ctx, p, it, partial, unchanged, by, decide)
+	if err != nil {
+		d.removePartial(ctx, partial)
+		return index.Item{}, err
+	}
+	return saved, nil
+}
+
+// savedInPlace decides on a whole save again, holding the place, and replaces the file as it is now. by is who saves;
+// a save does not relabel the item.
+func (d *Drive) savedInPlace(ctx context.Context, p index.Place, it index.Item, partial string, unchanged time.Time, _ By,
+	decide func(context.Context) (index.Place, index.Item, error)) (index.Item, error) {
+	leave, err := d.inPlace(ctx, p)
+	if err != nil {
+		return index.Item{}, err
+	}
+	defer leave()
+	p, it, err = decide(ctx)
+	if err != nil {
+		return index.Item{}, err
+	}
+	if it.Folder {
+		return index.Item{}, ErrNotAFile
+	}
+	file, ok := itemPath(p, it)
+	if !ok {
+		return index.Item{}, ErrGone
+	}
+	release, ok := d.claim(file)
+	if !ok {
+		return index.Item{}, ErrBusy
+	}
+	defer release()
+
+	sctx, cancel := context.WithTimeout(ctx, storageTimeout)
+	there, err := d.storage.Stat(sctx, file)
+	cancel()
+	switch {
+	case errors.Is(err, storage.ErrNotFound):
+		return index.Item{}, ErrGone
+	case err != nil:
+		return index.Item{}, storageError(err)
+	case there.Folder:
+		return index.Item{}, ErrNotAFile
+	case !there.Changed.UTC().Truncate(time.Second).Equal(unchanged.UTC().Truncate(time.Second)):
+		return index.Item{}, ErrChanged
+	}
+
+	// From here the person hanging up changes nothing: the storage may have replaced the file by the time the Drive
+	// hears of it.
+	ctx = context.WithoutCancel(ctx)
+	if err := d.replaceOnStorage(ctx, partial, file); err != nil {
+		switch {
+		case errors.Is(err, storage.ErrNotFound):
+			return index.Item{}, ErrGone
+		case errors.Is(err, storage.ErrFull):
+			return index.Item{}, ErrFull
+		case errors.Is(err, storage.ErrExists):
+			return index.Item{}, ErrNotAFile
+		}
+		return index.Item{}, storageError(err)
+	}
+
+	seen := index.Seen{Name: it.Name, Size: there.Size, Changed: d.now().UTC()}
+	sctx, cancel = context.WithTimeout(ctx, storageTimeout)
+	if e, err := d.storage.Stat(sctx, file); err == nil && !e.Folder {
+		seen.Size, seen.Changed = e.Size, e.Changed
+	}
+	cancel()
+	d.changed(folderKey{p.ID, it.ParentID})
+	var out index.Item
+	err = d.recorded(func() (err error) {
+		out, err = d.index.SetFileSeen(ctx, p.ID, it.ID, seen.Size, seen.Changed)
+		return err
+	})
+	if errors.Is(err, index.ErrNoItem) {
+		return index.Item{}, ErrGone
+	}
+	return out, err
+}
+
+// replaceOnStorage moves from onto to, replacing a file there. When the storage gives no answer, both ends are looked
+// at, as a move is: the file at to and no longer at from was replaced.
+func (d *Drive) replaceOnStorage(ctx context.Context, from, to string) error {
+	asked := ctx
+	ctx, cancel := context.WithTimeout(ctx, storageTimeout)
+	defer cancel()
+	err := d.storage.Replace(ctx, from, to)
+	var status *storage.StatusError
+	if errors.As(err, &status) {
+		if e, serr := d.storage.Stat(ctx, path.Dir(to)); errors.Is(serr, storage.ErrNotFound) || (serr == nil && !e.Folder) {
+			return fmt.Errorf("%w (the folder it was going into is missing)", storage.ErrNotFound)
+		}
+	}
+	if err == nil || status != nil || errors.Is(err, storage.ErrExists) || errors.Is(err, storage.ErrNotFound) || errors.Is(err, storage.ErrFull) {
+		return err
+	}
+	look, done := context.WithTimeout(context.WithoutCancel(asked), storageTimeout)
+	defer done()
+	if _, there := d.storage.Stat(look, to); there == nil {
+		if _, left := d.storage.Stat(look, from); errors.Is(left, storage.ErrNotFound) {
+			return nil
+		}
+	}
+	return &unsureMove{err: err}
 }
 
 // bodyReader keeps the first error reading an upload's body, so a person's dropped connection is told apart from

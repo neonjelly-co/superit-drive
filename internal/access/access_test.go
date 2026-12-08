@@ -361,7 +361,7 @@ var places = map[string]*Place{
 }
 
 // Every action there is. A test below fails when one is added to the package without being added here.
-var everyAction = []Action{Enter, SeeUsage, MakeSharedFolder, Oversee, List, Download, Upload, MakeFolder, Rename, Move,
+var everyAction = []Action{Enter, SeeUsage, MakeSharedFolder, Oversee, List, Download, Edit, Upload, MakeFolder, Rename, Move,
 	MoveOut, MoveIn, Delete, SeeTrash, Restore, SeeAccess, Share, MakeLink, ManageLink, InviteGuest, ManageAccess,
 	SwitchSharingOutside, DeleteSharedFolder, RestoreSharedFolder, HandOverHeld, DeleteHeld, EnterThroughLink,
 	SeeThroughLink, DownloadThroughLink, UploadThroughLink, SignInAsGuest, EnterAsGuest, ListAsGuest, DownloadAsGuest,
@@ -379,10 +379,10 @@ var (
 	managerAtTop = append(slices.Clone(editorAtTop), ManageAccess, SwitchSharingOutside, DeleteSharedFolder)
 	// At an item, in any place. Owners of a My files and managers of a shared folder are editors of every item in it.
 	viewerAtItem = []Action{List, Download, SeeAccess}
-	// An editor of the item who cannot add to the folder it is in: inside it, and sharing it (with members, with guests
-	// and with anyone through a public link, which they also see and remove), but not changing that folder by renaming
-	// it, taking it out, or putting it back.
-	editorAtItem = append(slices.Clone(viewerAtItem), Upload, MakeFolder, Share, MakeLink, ManageLink, InviteGuest)
+	// An editor of the item who cannot add to the folder it is in: inside it, changing a file's contents, and sharing
+	// it (with members, with guests and with anyone through a public link, which they also see and remove), but not
+	// changing that folder by renaming it, taking it out, or putting it back.
+	editorAtItem = append(slices.Clone(viewerAtItem), Edit, Upload, MakeFolder, Share, MakeLink, ManageLink, InviteGuest)
 	// An editor of the folder it is in, too, who cannot see the place's whole trash and did not delete it.
 	editorInFolder = append(slices.Clone(editorAtItem), Rename, Move, Delete)
 	// And who may restore it: they see the place's whole trash, or deleted it themselves.
@@ -767,7 +767,7 @@ func TestTheRulesHangTogether(t *testing.T) {
 			may := func(a Action) bool { return Decide(p, a, l) }
 			where := fmt.Sprintf("%s in %s", pn, ln)
 			// Nobody acts on what they cannot see.
-			for _, a := range []Action{Download, Upload, MakeFolder, Rename, Move, MoveOut, MoveIn, Delete, SeeTrash, Restore, SeeAccess, Share, InviteGuest, ManageAccess, SwitchSharingOutside, DeleteSharedFolder} {
+			for _, a := range []Action{Download, Edit, Upload, MakeFolder, Rename, Move, MoveOut, MoveIn, Delete, SeeTrash, Restore, SeeAccess, Share, InviteGuest, ManageAccess, SwitchSharingOutside, DeleteSharedFolder} {
 				if l != nil && may(a) && !may(List) {
 					t.Errorf("%s may %s but not list", where, a)
 				}
@@ -874,6 +874,13 @@ func TestTheRulesHangTogether(t *testing.T) {
 						t.Errorf("%s: may upload %v, but may %s %v: want both or neither", where, may(Upload), a, may(a))
 					}
 				}
+				// Changing a file's contents needs being an editor of the item, not the right to add to its folder, and
+				// never a guest's or a visitor's.
+				role := RoleAt(p, l)
+				wantEdit := p.Link == nil && p.Guest == nil && (role == Editor || role == Manager || role == Owner)
+				if may(Edit) != wantEdit {
+					t.Errorf("%s: may edit %v, role %s: want %v", where, may(Edit), role, wantEdit)
+				}
 				if may(Share) && !may(SeeAccess) {
 					t.Errorf("%s may share but not see who has access", where)
 				}
@@ -906,7 +913,7 @@ func TestTheRulesHangTogether(t *testing.T) {
 				if may(SeeTrash) && (!Decide(p, Delete, child) || !Decide(p, Restore, child)) {
 					t.Errorf("%s may see the trash but not delete and restore what is in the top folder", where)
 				}
-				for _, a := range []Action{Rename, Move, MoveOut, Delete, Restore, Share, MakeLink, ManageLink, EnterThroughLink,
+				for _, a := range []Action{Edit, Rename, Move, MoveOut, Delete, Restore, Share, MakeLink, ManageLink, EnterThroughLink,
 					SeeThroughLink, DownloadThroughLink, UploadThroughLink} {
 					if may(a) {
 						t.Errorf("%s may %s, which concerns an item, in a top folder", where, a)

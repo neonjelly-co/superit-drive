@@ -17,6 +17,10 @@ a test keeps the two equal.)
 | `DRIVE_MEMBERS_FILE` | yes | Path of the member list file. |
 | `DRIVE_DATA_DIR` | yes | Folder for the index, and its copy in `backup/` (see [Backing up the Drive](storage.md#backing-up-the-drive)). The container image sets it to `/data`. |
 | `DRIVE_LISTEN` | no, `:8080` | Address the web server listens on. |
+| `DRIVE_OFFICE_URL` | no | Address of the online editor as the browser reaches it, such as `https://office.example.com`. Empty: the Drive offers no editing in the browser. https, unless the host is localhost. Set with the next three, or none of the four; see [Office documents](office.md). |
+| `DRIVE_OFFICE_DISCOVERY_URL` | no | Where the Drive reads the editor's discovery document, such as `http://superit-office:9980/hosting/discovery`. The Drive reaches it, not the browser. |
+| `DRIVE_WOPI_LISTEN` | no | Address the Drive's office listener binds, such as `:8081`. Only the editor reaches it, on a private network; it is never opened through the reverse proxy. |
+| `DRIVE_WOPI_ADDRESS` | no | Address the editor uses to reach that listener, such as `http://superit-drive:8081`. It is written into every file the editor opens. |
 | `DRIVE_SMTP_HOST` | no | Mail server the Drive sends its own mail through (see [Mail](operations.md#mail)), such as `smtp.example.com`. Empty: the Drive sends no mail; sharing with members and public links work without it, and inviting guests is unavailable. |
 | `DRIVE_SMTP_PORT` | no, `587` | Port of the mail server. |
 | `DRIVE_SMTP_TLS` | no | How the connection to the mail server is encrypted: `starttls`, `implicit` (TLS from the first byte) or `none`. Empty: `implicit` on port 465, `starttls` on any other. `none` only without a login. |

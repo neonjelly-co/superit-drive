@@ -2,6 +2,7 @@ import { Download, ExternalLink, FolderInput, FolderOpen, MapPin, PenLine, Trash
 import { type Action, api, type FolderRef, type Item } from "../api";
 import { formatChangedFull, formatSize } from "../format";
 import { fill, t } from "../i18n";
+import { officeHref, useOfficeFile } from "../office";
 import { AccessSection } from "./access-section";
 import { Button } from "./button";
 import { FileIcon } from "./file-icon";
@@ -47,6 +48,7 @@ export function DetailsPanel(props: Props) {
 	const rename = onRename && can.includes("rename");
 	const move = onMove && can.includes("move");
 	const remove = onDelete && can.includes("delete");
+	const office = useOfficeFile(item.name);
 	const changes = !here && (rename || move || remove);
 	return (
 		<SidePanel label={t.details.label} closeLabel={t.details.close} onClose={onClose}>
@@ -101,6 +103,11 @@ export function DetailsPanel(props: Props) {
 						</>
 					) : (
 						<>
+							{office && (
+								<a href={officeHref(placeId, item.id)} className={link}>
+									<ExternalLink aria-hidden className="size-4" /> {can.includes("edit") ? t.office.editInBrowser : t.office.openInBrowser}
+								</a>
+							)}
 							{item.opens && (
 								<a href={api.openUrl(placeId, item.id)} target="_blank" rel="noopener noreferrer" className={link}>
 									<ExternalLink aria-hidden className="size-4" /> {t.common.open}

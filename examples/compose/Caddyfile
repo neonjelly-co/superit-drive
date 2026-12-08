@@ -12,6 +12,22 @@ auth.example.localhost {
 	reverse_proxy authelia:9091
 }
 
+# The editor. The same sign-in as the Drive: the session cookie is for example.localhost, so it is sent here too.
+# WebSocket connections, which the editor needs, pass through reverse_proxy as they are.
+office.example.localhost {
+	route {
+		request_header -Remote-User-Id
+		request_header -Remote-User
+
+		forward_auth authelia:9091 {
+			uri /api/authz/forward-auth
+			copy_headers Remote-User>Remote-User-Id
+		}
+
+		reverse_proxy collabora:9980
+	}
+}
+
 # The Drive.
 drive.example.localhost {
 	# The public prefix: public links, and guests (under /s/guest). No sign-in here, and nothing a browser sends about

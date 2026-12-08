@@ -201,6 +201,32 @@ func (x *Index) PutItem(ctx context.Context, placeID, folderID int64, s Seen, at
 	return it, err
 }
 
+// SetFileSeen records a new size and changed time for a live file of the place, and returns the row. The item stays:
+// its id, name and everything given on it are untouched. A folder, an item in the trash, one missing from the storage,
+// or one of another place is ErrNoItem.
+func (x *Index) SetFileSeen(ctx context.Context, placeID, itemID int64, size int64, changed time.Time) (Item, error) {
+	var it Item
+	err := x.write(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `
+			UPDATE items SET size = ?, changed_at = ?
+			WHERE id = ? AND place_id = ? AND is_folder = 0 AND trashed_at IS NULL AND missing_at IS NULL`,
+			size, changed.UTC().Unix(), itemID, placeID)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return fmt.Errorf("file %d of place %d: %w", itemID, placeID, ErrNoItem)
+		}
+		it, err = scanItem(tx.QueryRowContext(ctx, `SELECT `+itemColumns+` FROM items WHERE id = ?`, itemID))
+		return err
+	})
+	return it, err
+}
+
 // liveFolder checks that folderID is a folder of the place, not in the trash and not missing from the storage (0, the
 // top folder, always is), before anything is put into it: ErrNoItem otherwise. A change decided on a folder that has
 // since moved to another place, or gone, never records an item in one place under a folder of another.
