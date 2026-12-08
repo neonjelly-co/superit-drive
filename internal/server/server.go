@@ -696,7 +696,7 @@ func (s *Server) policyFor(path string) string {
 	if underPublicPrefix(path) && !underGuestPrefix(path) {
 		return visitorPolicy
 	}
-	if strings.HasPrefix(path, "/edit/") && s.office != nil && s.office.Public != nil {
+	if path == "/edit" && s.office != nil && s.office.Public != nil {
 		return editorPolicy(originOf(s.office.Public))
 	}
 	return memberPolicy

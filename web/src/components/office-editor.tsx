@@ -3,12 +3,12 @@ import { useEffect, useRef } from "react";
 import { api } from "../api";
 import { t } from "../i18n";
 
-/** The place and the file an /edit/ address names, or null when it does not. */
+/** The place and the file an /edit address names, or null when it does not. */
 export function editAddress(): { placeId: number; itemId: number } | null {
-	const parts = window.location.pathname.split("/").filter(Boolean);
-	if (parts.length !== 3 || parts[0] !== "edit") return null;
-	const placeId = Number(parts[1]);
-	const itemId = Number(parts[2]);
+	if (window.location.pathname !== "/edit") return null;
+	const query = new URLSearchParams(window.location.search);
+	const placeId = Number(query.get("place"));
+	const itemId = Number(query.get("item"));
 	if (!Number.isSafeInteger(placeId) || placeId <= 0 || !Number.isSafeInteger(itemId) || itemId <= 0) return null;
 	return { placeId, itemId };
 }

@@ -35,8 +35,10 @@ func (s *Server) routes() []route {
 		{pattern: "GET /assets/{file...}", action: access.Enter, serve: s.serveAsset},
 		{pattern: "GET /favicon.svg", action: access.Enter, serve: s.serveAsset},
 		{pattern: "GET /templates/{name}", action: access.Enter, serve: s.serveTemplate},
-		// The editor page. The file it opens is decided by the API, not by this address, so it names no place.
-		{pattern: "GET /edit/{rest...}", action: access.Enter, serve: s.serveInterface},
+		// The editor page. The place and the file are query values (`?place=&item=`), not parts of the path: the
+		// interface's files are addressed relative to the page (`./assets/…`), and a path with more parts would send
+		// the browser looking for them under /edit/. The file it opens is decided by the API, so the route names no place.
+		{pattern: "GET /edit", action: access.Enter, serve: s.serveInterface},
 
 		// Whether editing in the browser is available, and which kinds of file open there.
 		{pattern: "GET /api/office", action: access.Enter, serve: s.officeStatus},

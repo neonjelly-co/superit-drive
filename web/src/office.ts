@@ -19,9 +19,12 @@ function subscribe(listener: () => void) {
 	return () => listeners.delete(listener);
 }
 
-/** The editor page for one file. */
+/**
+ * The editor page for one file. The place and the file are query values: the page's scripts are addressed relative to
+ * it, and a path such as /edit/1/2 would make the browser ask for them under /edit/1/.
+ */
 export function officeHref(placeId: number, itemId: number) {
-	return `/edit/${placeId}/${itemId}`;
+	return `/edit?place=${placeId}&item=${itemId}`;
 }
 
 /** Whether a file's name is one the editor opens. A name that starts with its only dot has no extension. */
