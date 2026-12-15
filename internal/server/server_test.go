@@ -28,7 +28,7 @@ func (f fixedList) Current() *members.List { return f.l }
 // A server with a member list and nothing else: no drive, no storage, no interface. Any handler that runs would
 // panic on the missing parts, so a passing test proves the request was stopped before its handler.
 func bareServer(t *testing.T) *Server {
-	l, err := members.Parse([]byte(`{"members":[{"userId":"u-reka","email":"reka@example.com","role":"member"}]}`))
+	l, err := members.Parse([]byte(`{"schemaVersion":1,"members":[{"userId":"u-reka","email":"reka@example.com","displayName":"Réka","sessionVersion":1,"role":"member"}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,14 +191,20 @@ func TestEveryRouteIsGuarded(t *testing.T) {
 		paths = append(paths, examplePath(rt.pattern))
 	}
 	cases := map[string]http.Header{
-		"no secret":            {UserIDHeader: {"u-reka"}},
-		"wrong secret":         {SecretHeader: {strings.Repeat("x", len(secret))}, UserIDHeader: {"u-reka"}},
-		"secret with a suffix": {SecretHeader: {secret + "x"}, UserIDHeader: {"u-reka"}},
-		"no user id":           {SecretHeader: {secret}},
-		"not a member":         {SecretHeader: {secret}, UserIDHeader: {"u-stranger"}},
+		"no secret":            {RoleHeader: {"member"}, UserIDHeader: {"u-reka"}},
+		"wrong secret":         {RoleHeader: {"member"}, SecretHeader: {strings.Repeat("x", len(secret))}, UserIDHeader: {"u-reka"}},
+		"secret with a suffix": {RoleHeader: {"member"}, SecretHeader: {secret + "x"}, UserIDHeader: {"u-reka"}},
+		"no user id":           {RoleHeader: {"member"}, SecretHeader: {secret}},
+		"not a member":         {RoleHeader: {"member"}, SecretHeader: {secret}, UserIDHeader: {"u-stranger"}},
+		"no role":              {SecretHeader: {secret}, UserIDHeader: {"u-reka"}},
+		"empty role":           {SecretHeader: {secret}, UserIDHeader: {"u-reka"}, RoleHeader: {""}},
+		"unknown role":         {SecretHeader: {secret}, UserIDHeader: {"u-reka"}, RoleHeader: {"Admin"}},
+		"combined roles":       {SecretHeader: {secret}, UserIDHeader: {"u-reka"}, RoleHeader: {"admin, member"}},
+		"duplicate role":       {SecretHeader: {secret}, UserIDHeader: {"u-reka"}, RoleHeader: {"admin", "admin"}},
+		"conflicting roles":    {SecretHeader: {secret}, UserIDHeader: {"u-reka"}, RoleHeader: {"member", "admin"}},
 		// A proxy that adds a header instead of replacing it leaves the browser's own value first.
-		"two user ids": {SecretHeader: {secret}, UserIDHeader: {"u-reka", "u-reka"}},
-		"two secrets":  {SecretHeader: {secret, secret}, UserIDHeader: {"u-reka"}},
+		"two user ids": {RoleHeader: {"member"}, SecretHeader: {secret}, UserIDHeader: {"u-reka", "u-reka"}},
+		"two secrets":  {RoleHeader: {"member"}, SecretHeader: {secret, secret}, UserIDHeader: {"u-reka"}},
 	}
 	for _, path := range paths {
 		for name, headers := range cases {
@@ -240,7 +246,7 @@ func TestEveryChangeMustComeFromTheDrivesOwnPages(t *testing.T) {
 		for name, origin := range origins {
 			for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions, "PROPFIND"} {
 				req := httptest.NewRequest(method, path, nil)
-				req.Header = http.Header{SecretHeader: {secret}, UserIDHeader: {"u-reka"}}
+				req.Header = http.Header{RoleHeader: {"member"}, SecretHeader: {secret}, UserIDHeader: {"u-reka"}}
 				if origin != nil {
 					req.Header["Origin"] = origin
 				}
@@ -439,9 +445,9 @@ func TestAMemberIsNobodyUnderTheGuestsPrefix(t *testing.T) {
 		method, _, _ := strings.Cut(rt.pattern, " ")
 		for name, headers := range map[string]http.Header{
 			"nothing":           {"Origin": {"https://files.example.com"}},
-			"a member's":        {SecretHeader: {secret}, UserIDHeader: {"u-reka"}, "Origin": {"https://files.example.com"}},
+			"a member's":        {RoleHeader: {"member"}, SecretHeader: {secret}, UserIDHeader: {"u-reka"}, "Origin": {"https://files.example.com"}},
 			"a wrong cookie":    {"Cookie": {"drive-guest-x=1; __Secure-drive-guest=1; __Host-drive-guest=1"}, "Origin": {"https://files.example.com"}},
-			"a member's cookie": {SecretHeader: {secret}, UserIDHeader: {"u-reka"}, "Cookie": {"authelia_session=abc"}, "Origin": {"https://files.example.com"}},
+			"a member's cookie": {RoleHeader: {"member"}, SecretHeader: {secret}, UserIDHeader: {"u-reka"}, "Cookie": {"authelia_session=abc"}, "Origin": {"https://files.example.com"}},
 		} {
 			req := httptest.NewRequest(method, examplePath(rt.pattern), bodyFor(method, "{}"))
 			req.Header = headers.Clone()
@@ -535,7 +541,7 @@ func TestVisitorsOnlyRead(t *testing.T) {
 			}
 			for _, headers := range []http.Header{
 				{},
-				{SecretHeader: {secret}, UserIDHeader: {"u-reka"}, "Origin": {"https://files.example.com"}},
+				{RoleHeader: {"member"}, SecretHeader: {secret}, UserIDHeader: {"u-reka"}, "Origin": {"https://files.example.com"}},
 			} {
 				req := httptest.NewRequest(method, path, bodyFor(method, "x"))
 				req.Header = headers.Clone()
@@ -740,6 +746,44 @@ func TestAGuestsAddress(t *testing.T) {
 		got, ok := guestAddress(typed)
 		if ok != (want != "") || got != want {
 			t.Errorf("%q: got %q %v, want %q", typed, got, ok, want)
+		}
+	}
+}
+
+func TestAdminRequiresBothReaders(t *testing.T) {
+	s := bareServer(t)
+	list, err := members.Parse([]byte(`{"schemaVersion":1,"members":[
+ {"userId":"c","email":"c@example.com","displayName":"C","role":"admin","sessionVersion":1},
+ {"userId":"a","email":"a@example.com","displayName":"A","role":"admin","sessionVersion":1},
+ {"userId":"b","email":"b@example.com","displayName":"B","role":"member","sessionVersion":1}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.members = fixedList{list}
+	// Each mismatch covers one order of promotion and the reverse order of demotion.
+	for _, tc := range []struct {
+		id, proxy string
+		admin     bool
+	}{
+		{"a", "member", false}, {"a", "admin", true}, {"b", "admin", false}, {"b", "member", false}, {"c", "admin", true},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/api/me", nil)
+		req.Header = http.Header{SecretHeader: {secret}, UserIDHeader: {tc.id}, RoleHeader: {tc.proxy}}
+		m, refused := s.identify(req)
+		if refused != nil {
+			t.Fatalf("%+v refused", tc)
+		}
+		who := personOf(m)
+		if access.Decide(who, access.Oversee, nil) != tc.admin || access.Decide(who, access.SwitchSharingOutside, nil) != tc.admin {
+			t.Errorf("%+v wrong project access", tc)
+		}
+		folder := &access.Place{Kind: access.SharedFolder, Grants: []access.Grant{{Member: tc.id, Role: access.Editor}}}
+		want := access.Editor
+		if tc.admin {
+			want = access.Manager
+		}
+		if got := access.RoleAt(who, folder); got != want {
+			t.Errorf("%+v got %s, want %s", tc, got, want)
 		}
 	}
 }

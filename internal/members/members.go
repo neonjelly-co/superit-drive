@@ -5,9 +5,10 @@
 // The file is JSON:
 //
 //	{
+//	  "schemaVersion": 1,
 //	  "members": [
-//	    {"userId": "6f1c…", "email": "reka@example.com", "displayName": "Réka Kovács", "role": "admin"},
-//	    {"userId": "a93b…", "email": "bence@example.com", "displayName": "Bence Tóth", "role": "member"}
+//	    {"userId": "6f1c…", "email": "reka@example.com", "displayName": "Réka Kovács", "role": "admin", "sessionVersion": 1},
+//	    {"userId": "a93b…", "email": "bence@example.com", "displayName": "Bence Tóth", "role": "member", "sessionVersion": 1}
 //	  ]
 //	}
 //
@@ -30,6 +31,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/neonjelly-co/superit-drive/internal/settings"
 )
@@ -107,21 +109,33 @@ func (l *List) All() []Member {
 // lock members out or let removed people in.
 func Parse(data []byte) (*List, error) {
 	var file struct {
-		Members *[]Member `json:"members"`
+		SchemaVersion int `json:"schemaVersion"`
+		Members       *[]struct {
+			Member
+			SessionVersion int64 `json:"sessionVersion"`
+		} `json:"members"`
 	}
 	if err := json.Unmarshal(data, &file); err != nil {
 		return nil, fmt.Errorf("the member list is not valid JSON: %w", err)
+	}
+	if file.SchemaVersion != 1 {
+		return nil, fmt.Errorf("unsupported member list schema version %d", file.SchemaVersion)
 	}
 	if file.Members == nil {
 		return nil, errors.New(`the member list has no "members" array`)
 	}
 	l := &List{byID: make(map[string]Member, len(*file.Members)), byEmail: make(map[string]string, len(*file.Members))}
-	for i, m := range *file.Members {
+	for i, entry := range *file.Members {
+		m := entry.Member
 		switch {
-		case strings.TrimSpace(m.UserID) == "":
-			return nil, fmt.Errorf("member %d in the list has no userId", i+1)
-		case strings.TrimSpace(m.Email) == "":
-			return nil, fmt.Errorf("member %q has no email", m.UserID)
+		case strings.TrimSpace(m.UserID) == "" || m.UserID != strings.TrimSpace(m.UserID) || strings.IndexFunc(m.UserID, unicode.IsControl) >= 0:
+			return nil, fmt.Errorf("member %d in the list has an invalid userId", i+1)
+		case strings.TrimSpace(m.Email) == "" || strings.IndexFunc(m.Email, unicode.IsControl) >= 0:
+			return nil, fmt.Errorf("member %q has an invalid email", m.UserID)
+		case strings.TrimSpace(m.DisplayName) == "":
+			return nil, fmt.Errorf("member %q has no display name", m.UserID)
+		case entry.SessionVersion < 1 || entry.SessionVersion > 1<<53-1:
+			return nil, fmt.Errorf("member %q has an invalid session version", m.UserID)
 		case m.Role != RoleAdmin && m.Role != RoleMember:
 			return nil, fmt.Errorf("member %q has role %q; it must be %q or %q", m.UserID, m.Role, RoleAdmin, RoleMember)
 		}

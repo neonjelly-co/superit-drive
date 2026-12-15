@@ -15,6 +15,7 @@ const drive = process.env.DRIVE_URL ?? "http://127.0.0.1:8080";
 const devHeaders = {
 	"Drive-Secret": process.env.DRIVE_HEADER_SECRET ?? "",
 	"Remote-User-Id": process.env.DEV_USER_ID ?? "",
+	"Remote-Role": process.env.DEV_ROLE ?? "member",
 };
 
 // The built interface holds other people's software (React, the icons, the fonts), whose licences ask that their

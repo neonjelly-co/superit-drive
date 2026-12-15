@@ -2,6 +2,7 @@ package members
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"os"
@@ -13,9 +14,9 @@ import (
 )
 
 func TestParse(t *testing.T) {
-	l, err := Parse([]byte(`{"members":[
-		{"userId":"u1","email":"reka@example.com","displayName":"Réka Kovács","role":"admin","extra":true},
-		{"userId":"u2","email":"bence@example.com","displayName":"Bence Tóth","role":"member"}]}`))
+	l, err := Parse([]byte(`{"schemaVersion":1,"members":[
+		{"userId":"u1","email":"reka@example.com","displayName":"Réka Kovács","sessionVersion":1,"role":"admin","extra":true},
+		{"userId":"u2","email":"bence@example.com","displayName":"Bence Tóth","sessionVersion":1,"role":"member"}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,9 +30,9 @@ func TestParse(t *testing.T) {
 
 // An address belongs to a member however its case is written, and only exactly: dots and "+" tags make other addresses.
 func TestByEmail(t *testing.T) {
-	l, err := Parse([]byte(`{"members":[
-		{"userId":"u1","email":"Reka.Kovacs@Example.com","role":"admin"},
-		{"userId":"u2","email":"bence+drive@example.com","role":"member"}]}`))
+	l, err := Parse([]byte(`{"schemaVersion":1,"members":[
+		{"userId":"u1","email":"Reka.Kovacs@Example.com","displayName":"Zoe","sessionVersion":1,"role":"admin"},
+		{"userId":"u2","email":"bence+drive@example.com","displayName":"Zoe","sessionVersion":1,"role":"member"}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,20 +52,26 @@ func TestByEmail(t *testing.T) {
 	}
 }
 
-func TestParseRefusesAListWithAProblem(t *testing.T) {
-	cases := map[string]string{
-		"not json":     `{`,
-		"no members":   `{}`,
-		"no user id":   `{"members":[{"email":"a@b.c","role":"member"}]}`,
-		"no email":     `{"members":[{"userId":"u1","role":"member"}]}`,
-		"unknown role": `{"members":[{"userId":"u1","email":"a@b.c","role":"owner"}]}`,
-		"twice":        `{"members":[{"userId":"u1","email":"a@b.c","role":"member"},{"userId":"u1","email":"d@e.f","role":"member"}]}`,
-		"one address":  `{"members":[{"userId":"u1","email":"a@b.c","role":"member"},{"userId":"u2","email":" A@B.c","role":"member"}]}`,
+// These examples exercise the same file format in the daemon, gateway and Drive.
+func TestDirectoryContract(t *testing.T) {
+	data, err := os.ReadFile("testdata/directory.json")
+	if err != nil {
+		t.Fatal(err)
 	}
-	for name, data := range cases {
-		if _, err := Parse([]byte(data)); err == nil {
-			t.Errorf("%s: expected an error", name)
-		}
+	var cases []struct {
+		Name      string
+		Valid     bool
+		Directory json.RawMessage
+	}
+	if err := json.Unmarshal(data, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range cases {
+		t.Run(tc.Name, func(t *testing.T) {
+			if _, err := Parse(tc.Directory); (err == nil) != tc.Valid {
+				t.Errorf("valid = %v, got error %v", tc.Valid, err)
+			}
+		})
 	}
 }
 
@@ -80,7 +87,7 @@ func TestWatchPicksUpANewVersion(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write(`{"members":[{"userId":"u1","email":"a@example.com","role":"member"}]}`)
+	write(`{"schemaVersion":1,"members":[{"userId":"u1","email":"a@example.com","displayName":"Zoe","sessionVersion":1,"role":"member"}]}`)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -92,14 +99,14 @@ func TestWatchPicksUpANewVersion(t *testing.T) {
 		t.Fatal("u2 should not be a member yet")
 	}
 
-	write(`{"members":[{"userId":"u2","email":"b@example.com","role":"member"}]}`)
+	write(`{"schemaVersion":1,"members":[{"userId":"u2","email":"b@example.com","displayName":"Zoe","sessionVersion":1,"role":"member"}]}`)
 	waitFor(t, func() bool { _, ok := w.Current().Lookup("u2"); return ok })
 	if _, ok := w.Current().Lookup("u1"); ok {
 		t.Fatal("u1 was removed")
 	}
 
 	// A broken version keeps the previous list.
-	write(`{"members": [`)
+	write(`{"schemaVersion":2,"members":[]}`)
 	time.Sleep(2 * PollInterval)
 	if _, ok := w.Current().Lookup("u2"); !ok {
 		t.Fatal("a broken file must not drop the previous list")
@@ -125,10 +132,10 @@ func waitFor(t *testing.T, ok func() bool) {
 }
 
 func TestAllListsEveryMemberByName(t *testing.T) {
-	l, err := Parse([]byte(`{"members":[
-		{"userId":"u3","email":"zoe@example.com","role":"member"},
-		{"userId":"u1","email":"reka@example.com","displayName":"Réka Kovács","role":"admin"},
-		{"userId":"u2","email":"bence@example.com","displayName":"bence Tóth","role":"member"}]}`))
+	l, err := Parse([]byte(`{"schemaVersion":1,"members":[
+		{"userId":"u3","email":"zoe@example.com","displayName":"Zoe","sessionVersion":1,"role":"member"},
+		{"userId":"u1","email":"reka@example.com","displayName":"Réka Kovács","sessionVersion":1,"role":"admin"},
+		{"userId":"u2","email":"bence@example.com","displayName":"bence Tóth","sessionVersion":1,"role":"member"}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +152,7 @@ func TestAllListsEveryMemberByName(t *testing.T) {
 // again: read once and then taken for fine, a list nobody can read would be one line in the log.
 func TestABrokenVersionStaysAProblemUntilItChanges(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "members.json")
-	good := `{"members":[{"userId":"u1","email":"a@example.com","role":"member"}]}`
+	good := `{"schemaVersion":1,"members":[{"userId":"u1","email":"a@example.com","displayName":"Zoe","sessionVersion":1,"role":"member"}]}`
 	if err := os.WriteFile(path, []byte(good), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +160,7 @@ func TestABrokenVersionStaysAProblemUntilItChanges(t *testing.T) {
 	if err := w.reload(); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(`{"members": [`), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(`{"schemaVersion":1,"members": [`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	for i := range 3 {
@@ -175,9 +182,9 @@ func TestABrokenVersionStaysAProblemUntilItChanges(t *testing.T) {
 // A display name is shown to people outside the project too: it is kept as one line, without the characters that
 // turn the direction of text, and no longer than a name is.
 func TestADisplayNameIsOneLineOfPlainText(t *testing.T) {
-	l, err := Parse([]byte(`{"members":[
-		{"userId":"u1","email":"a@example.com","role":"member","displayName":"Anna‮ gnp.exe\r\nBcc: x"},
-		{"userId":"u2","email":"b@example.com","role":"member","displayName":"` + strings.Repeat("n", 500) + `"}]}`))
+	l, err := Parse([]byte(`{"schemaVersion":1,"members":[
+		{"userId":"u1","email":"a@example.com","sessionVersion":1,"role":"member","displayName":"Anna‮ gnp.exe\r\nBcc: x"},
+		{"userId":"u2","email":"b@example.com","sessionVersion":1,"role":"member","displayName":"` + strings.Repeat("n", 500) + `"}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}

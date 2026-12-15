@@ -68,8 +68,7 @@ func TestTheDriveStaysWithin64MiB(t *testing.T) {
 	storage := &webdav{root: "http://" + port(t, storageID, "80") + storageFolder}
 
 	members := t.TempDir()
-	list, _ := json.Marshal(map[string]any{"members": []map[string]string{
-		{"userId": memberID, "email": "load@example.com", "displayName": "Load", "role": "member"}}})
+	list := memberDirectory("load@example.com")
 	if err := os.WriteFile(filepath.Join(members, "members.json"), list, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -416,6 +415,7 @@ func (c *client) request(method, path string, body io.Reader, length int64) (*ht
 	}
 	req.Header.Set("Drive-Secret", c.secret)
 	req.Header.Set("Remote-User-Id", memberID)
+	req.Header.Set("Remote-Role", "member")
 	if method != http.MethodGet {
 		req.Header.Set("Origin", driveAddress)
 	}
@@ -556,7 +556,7 @@ func (c *client) cutOffPart(session string, p pattern, offset, n, sent int64) er
 		return err
 	}
 	defer conn.Close()
-	fmt.Fprintf(conn, "PUT %s?offset=%d HTTP/1.1\r\nHost: %s\r\nDrive-Secret: %s\r\nRemote-User-Id: %s\r\nOrigin: %s\r\nContent-Length: %d\r\n\r\n",
+	fmt.Fprintf(conn, "PUT %s?offset=%d HTTP/1.1\r\nHost: %s\r\nDrive-Secret: %s\r\nRemote-User-Id: %s\r\nRemote-Role: member\r\nOrigin: %s\r\nContent-Length: %d\r\n\r\n",
 		session, offset, address.Host, c.secret, memberID, driveAddress, n)
 	if _, err := io.Copy(conn, io.LimitReader(p.from(offset), sent)); err != nil {
 		return err
@@ -738,4 +738,10 @@ func randomHex(n int) string {
 	b := make([]byte, n)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+func memberDirectory(email string) []byte {
+	list, _ := json.Marshal(map[string]any{"schemaVersion": 1, "members": []map[string]any{
+		{"userId": memberID, "email": email, "displayName": "Load", "role": "member", "sessionVersion": 1}}})
+	return list
 }

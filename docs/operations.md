@@ -32,8 +32,8 @@ It needs:
   has been published yet (see [Releases](development.md#releases)); until one is, build the image from this repository with
   `docker build`.
 - **A WebDAV server** for the files. Check it first (below).
-- **A reverse proxy that signs people in** and, on every request it passes on, adds `Drive-Secret` and
-  `Remote-User-Id` in place of any the browser sent (see [Signing in](signing-in.md#signing-in-headers-and-the-member-list)); except
+- **A reverse proxy that signs people in** and, on every request it passes on, adds `Drive-Secret`,
+  `Remote-User-Id` and `Remote-Role` in place of any the browser sent (see [Signing in](signing-in.md#signing-in-headers-and-the-member-list)); except
   under the public prefix `/s/`, which it opens without sign-in and passes on without those headers or its sign-in
   cookie. The Drive listens on plain HTTP on port 8080: only the reverse proxy should reach it. For large files, the proxy should
   stream request and response bodies rather than hold them, pass `Range` and `If-Range` through, and let a download
@@ -126,13 +126,13 @@ What happens on each request:
    to the sign-in page at `auth.example.localhost`, which sets a session cookie for `example.localhost` and sends the
    browser back.
 2. If so, Authelia names the person by their username, and Caddy passes the request to the Drive with that username
-   as `Remote-User-Id` and the secret from `.env` as `Drive-Secret`. What the browser itself sent under those names is
+   as `Remote-User-Id`, the role from the Caddyfile as `Remote-Role` and the secret from `.env` as `Drive-Secret`. What the browser itself sent under those names is
    removed first (`request_header -Remote-User-Id`, inside a `route` block, which keeps the order written), before
    Authelia is asked: `copy_headers` alone replaces the user
    id only when Authelia names someone, so a rule that lets a request through without sign-in (`policy: bypass`) would
    pass a browser's own `Remote-User-Id` on, with the secret added. Keep those lines in a proxy set-up of your own.
 3. The Drive finds the user id in `members/members.json`, so each Authelia username is a member's `userId` there.
-   The list gives their email address, name and role.
+   The list gives their email address, name and role. Only someone listed as admin both here and in the Caddyfile gets project admin privileges.
 
 The Drive's port is not published: from the host, and from any container without the secret, it cannot be used. A
 request that reaches it without `Drive-Secret` is refused with 403, except under `/s/`, where only a public link's
@@ -142,7 +142,7 @@ open the address in a private window.
 For real use on a server:
 
 - Replace every secret in `.env` with a random one (`openssl rand -hex 32`), and the example people with real ones:
-  in `authelia/users.yml` (each password as a hash, made with the command in that file's comment) and in
+  in the Caddyfile’s `@admin` matcher, in `authelia/users.yml` (each password as a hash, made with the command in that file's comment) and in
   `members/members.json`. Replace the member list by writing a new file and renaming it over the old one.
 - Replace `drive.example.localhost`, `auth.example.localhost` and `example.localhost` with your own names, in the
   `Caddyfile`, in `authelia/configuration.yml` and as `DRIVE_ADDRESS` in `compose.yaml`. Point both names at the

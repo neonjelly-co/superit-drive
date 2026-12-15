@@ -124,9 +124,9 @@ func cutOffPart(t *testing.T, d *harness.Drive, m harness.Member, placeID int64,
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	fmt.Fprintf(conn, "PUT %s?offset=%d HTTP/1.1\r\nHost: %s\r\nDrive-Secret: %s\r\nRemote-User-Id: %s\r\nOrigin: %s\r\n"+
+	fmt.Fprintf(conn, "PUT %s?offset=%d HTTP/1.1\r\nHost: %s\r\n%s"+
 		"Content-Type: application/octet-stream\r\nContent-Length: %d\r\n\r\n",
-		sessionPath(placeID, id), offset, address.Host, d.Secret, m.UserID, d.Address, size)
+		sessionPath(placeID, id), offset, address.Host, asMember(d, m), size)
 	if _, err := conn.Write(sent); err != nil {
 		t.Fatal(err)
 	}
@@ -708,7 +708,7 @@ func keys(m map[string]string) []string {
 // returns the connection and the status, or 0 when no answer came within wait.
 func heldDownload(t *testing.T, d *harness.Drive, m harness.Member, path string, wait time.Duration) (net.Conn, int) {
 	t.Helper()
-	return heldRequest(t, d, fmt.Sprintf("Drive-Secret: %s\r\nRemote-User-Id: %s\r\n", d.Secret, m.UserID), path, wait)
+	return heldRequest(t, d, fmt.Sprintf("Drive-Secret: %s\r\nRemote-User-Id: %s\r\nRemote-Role: %s\r\n", d.Secret, m.UserID, m.Role), path, wait)
 }
 
 // heldVisitorDownload is heldDownload for a visitor with a public link: nothing but the address.

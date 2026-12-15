@@ -24,7 +24,7 @@ import (
 // asMember and asGuest are the head lines that say who sends a request made by hand: a member, as the reverse proxy
 // vouches for them, or a guest, by their session's cookie; both from the Drive's own page.
 func asMember(d *harness.Drive, m harness.Member) string {
-	return fmt.Sprintf("Drive-Secret: %s\r\nRemote-User-Id: %s\r\nOrigin: %s\r\n", d.Secret, m.UserID, d.Address)
+	return fmt.Sprintf("Drive-Secret: %s\r\nRemote-User-Id: %s\r\nRemote-Role: %s\r\nOrigin: %s\r\n", d.Secret, m.UserID, m.Role, d.Address)
 }
 
 func asGuest(d *harness.Drive, c *http.Cookie) string {

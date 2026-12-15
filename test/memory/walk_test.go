@@ -42,8 +42,7 @@ func TestTheWalkStaysWithin64MiB(t *testing.T) {
 	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", storageID).Run() })
 
 	members := t.TempDir()
-	list, _ := json.Marshal(map[string]any{"members": []map[string]string{
-		{"userId": memberID, "email": "load@example.com", "displayName": "Load", "role": "member"}}})
+	list := memberDirectory("load@example.com")
 	if err := os.WriteFile(filepath.Join(members, "members.json"), list, 0o644); err != nil {
 		t.Fatal(err)
 	}

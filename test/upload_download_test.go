@@ -162,9 +162,9 @@ func cutOffUpload(t *testing.T, d *harness.Drive, m harness.Member, placeID int6
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: %s\r\nDrive-Secret: %s\r\nRemote-User-Id: %s\r\nOrigin: %s\r\n"+
+	fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: %s\r\n%s"+
 		"Content-Type: application/octet-stream\r\nContent-Length: %d\r\n\r\n",
-		uploadPath(placeID, name), address.Host, d.Secret, m.UserID, d.Address, size)
+		uploadPath(placeID, name), address.Host, asMember(d, m), size)
 	if _, err := conn.Write(randomBytes(t, sent)); err != nil {
 		t.Fatal(err)
 	}
@@ -310,6 +310,7 @@ func slowUpload(d *harness.Drive, m harness.Member, placeID int64, name string, 
 		req.ContentLength = length
 		req.Header.Set("Drive-Secret", d.Secret)
 		req.Header.Set("Remote-User-Id", m.UserID)
+		req.Header.Set("Remote-Role", m.Role)
 		req.Header.Set("Origin", d.Address)
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {

@@ -23,7 +23,7 @@ import (
 // part for them.
 //
 // A request here is a guest's (the one whose session its cookie names) or nobody's: nothing it carries about a member
-// (Drive-Secret, Remote-User-Id) is read, so a member is nobody here, and a forged identity does nothing. A guest is
+// (Drive-Secret, Remote-User-Id, Remote-Role) is read, so a member is nobody here, and a forged identity does nothing. A guest is
 // decided by the access package as a person of their own kind, with actions only guests have.
 //
 // Signing in. The page asks for a sign-in link for an address (askForCode): the answer is the same whatever the address,

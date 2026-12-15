@@ -25,7 +25,7 @@ import (
 // the others, and pass guard like them; guardVisitor is guard's part for them.
 //
 // A request under the public prefix is a visitor's, always: nothing it carries about who sent it (Drive-Secret,
-// Remote-User-Id, cookies) is read, so a signed-in member who opens a link is a visitor like anyone else, and a forged
+// Remote-User-Id, Remote-Role, cookies) is read, so a signed-in member who opens a link is a visitor like anyone else, and a forged
 // identity does nothing. The reverse proxy opens the prefix without sign-in and removes those headers anyway. A visitor
 // is decided by the access package as a person of their own kind, through the link their address names, with its item
 // as the top of what they may see; no route outside the prefix ever decides for a visitor (a test checks both).

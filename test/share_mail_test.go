@@ -153,7 +153,7 @@ func TestNamesCannotChangeWhereTheMailGoes(t *testing.T) {
 	sly := harness.Member{UserID: "u-sly", Email: "sly@example.com", DisplayName: "Sly\r\nBcc: evil@example.com\r\n\r\nInjected body", Role: "member"}
 	d := harness.StartWith(t, harness.Options{Members: []harness.Member{reka, dora, sly}, Env: mailSettings(smtp)})
 	// The gateway's own identity headers cannot carry a line break; the Drive reads the name from the member list.
-	s := d.WithHeaders(http.Header{"Drive-Secret": {d.Secret}, "Remote-User-Id": {sly.UserID}}).From(d.Address)
+	s := d.WithHeaders(http.Header{"Drive-Secret": {d.Secret}, "Remote-User-Id": {sly.UserID}, "Remote-Role": {sly.Role}}).From(d.Address)
 	res := s.Get(t, "/api/places")
 	var places placesJSON
 	res.JSON(t, &places)

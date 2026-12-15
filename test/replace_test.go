@@ -138,8 +138,8 @@ func TestAReplaceThatIsCutOffKeepsTheFileThatWasThere(t *testing.T) {
 		t.Fatal(err)
 	}
 	q := url.Values{"name": {"Budget.xlsx"}, "existing": {"replace"}}
-	fmt.Fprintf(conn, "POST /api/places/%d/files?%s HTTP/1.1\r\nHost: %s\r\nDrive-Secret: %s\r\nRemote-User-Id: %s\r\nOrigin: %s\r\n"+
-		"Content-Length: %d\r\n\r\n", placeID, q.Encode(), address.Host, d.Secret, reka.UserID, d.Address, 1<<20)
+	fmt.Fprintf(conn, "POST /api/places/%d/files?%s HTTP/1.1\r\nHost: %s\r\n%s"+
+		"Content-Length: %d\r\n\r\n", placeID, q.Encode(), address.Host, asMember(d, reka), 1<<20)
 	if _, err := conn.Write(randomBytes(t, 1000)); err != nil {
 		t.Fatal(err)
 	}

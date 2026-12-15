@@ -1,5 +1,5 @@
 # Caddy, the reverse proxy: it serves HTTPS, asks Authelia whether the person is signed in, and passes a signed-in
-# person's requests on to the Drive with the two headers the Drive needs. The public prefix, /s/, is open to anyone
+# person's requests on to the Drive with the three headers the Drive needs. The public prefix, /s/, is open to anyone
 # with a public link, without signing in, and carries nothing about who anyone is.
 {
 	# Names under .localhost get certificates from Caddy's own authority, which browsers do not know, and which Caddy
@@ -63,11 +63,17 @@ drive.example.localhost {
 			request_header -Remote-User-Id
 			request_header -Remote-User
 			request_header -Drive-Secret
+			request_header -Remote-Role
 
 			forward_auth authelia:9091 {
 				uri /api/authz/forward-auth
 				copy_headers Remote-User>Remote-User-Id
 			}
+
+			# Match only the authenticated username. Keep the admin list in sync with members/members.json.
+			request_header Remote-Role member
+			@admin header Remote-User-Id reka
+			request_header @admin Remote-Role admin
 
 			reverse_proxy drive:8080 {
 				# The secret that tells the Drive this request came through here. It replaces any the browser sent.

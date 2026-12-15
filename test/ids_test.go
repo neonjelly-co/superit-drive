@@ -101,6 +101,7 @@ func TestAReplacedFileKeepsItsIdWhileItsUploadIsOnItsWay(t *testing.T) {
 		req.ContentLength = 6
 		req.Header.Set("Drive-Secret", d.Secret)
 		req.Header.Set("Remote-User-Id", reka.UserID)
+		req.Header.Set("Remote-Role", reka.Role)
 		req.Header.Set("Origin", d.Address)
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {

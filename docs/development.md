@@ -68,7 +68,7 @@ make check-storage  # the storage check against the stand-in storage
 ```
 
 A browser cannot reach the Drive on :8080 directly, because nothing adds the sign-in headers. `make dev-ui` serves the
-interface and passes `/api` to the Drive with the headers for `DEV_USER_ID` (in `dev/drive.env`). That is why
+interface and passes `/api` to the Drive with the headers for `DEV_USER_ID` and `DEV_ROLE` (in `dev/drive.env`). That is why
 `DRIVE_ADDRESS` there is `http://localhost:5173`: it is the page the browser is on, so uploads from it are accepted.
 
 **The image.** `docker build` makes one image holding one static binary, CA certificates, the licences

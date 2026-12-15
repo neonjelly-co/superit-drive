@@ -416,10 +416,15 @@ func (d *Drive) Logs() string { return d.earlierLogs + d.logs.String() }
 // SetMembers replaces the member list file the way the daemon does: write a new file, then rename it over the old one.
 func (d *Drive) SetMembers(t *testing.T, members ...Member) {
 	t.Helper()
-	if members == nil {
-		members = []Member{}
+	type entry struct {
+		Member
+		SessionVersion int `json:"sessionVersion"`
 	}
-	data, err := json.MarshalIndent(map[string]any{"members": members}, "", "  ")
+	entries := make([]entry, len(members))
+	for i, m := range members {
+		entries[i] = entry{m, 1}
+	}
+	data, err := json.MarshalIndent(map[string]any{"schemaVersion": 1, "members": entries}, "", "  ")
 	if err != nil {
 		t.Fatal(err)
 	}

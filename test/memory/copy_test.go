@@ -49,8 +49,7 @@ func TestACopyOfALargeIndexStaysWithin64MiB(t *testing.T) {
 	storage := &webdav{root: "http://" + port(t, storageID, "80") + storageFolder}
 
 	members := t.TempDir()
-	list, _ := json.Marshal(map[string]any{"members": []map[string]string{
-		{"userId": memberID, "email": copyMemberName, "displayName": "Load", "role": "member"}}})
+	list := memberDirectory(copyMemberName)
 	if err := os.WriteFile(filepath.Join(members, "members.json"), list, 0o644); err != nil {
 		t.Fatal(err)
 	}

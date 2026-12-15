@@ -54,10 +54,10 @@ func TestOfficeEditing(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	list, err := members.Parse([]byte(`{"members":[
-		{"userId":"u-reka","email":"reka@example.com","displayName":"Réka","role":"member"},
-		{"userId":"u-dora","email":"dora@example.com","displayName":"Dóra","role":"member"},
-		{"userId":"u-bence","email":"bence@example.com","displayName":"Bence","role":"member"}]}`))
+	list, err := members.Parse([]byte(`{"schemaVersion":1,"members":[
+		{"userId":"u-reka","email":"reka@example.com","displayName":"Réka","sessionVersion":1,"role":"member"},
+		{"userId":"u-dora","email":"dora@example.com","displayName":"Dóra","sessionVersion":1,"role":"member"},
+		{"userId":"u-bence","email":"bence@example.com","displayName":"Bence","sessionVersion":1,"role":"member"}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func TestOfficeEditing(t *testing.T) {
 		t.Fatalf("storage holds %q", body)
 	}
 
-	held.l, err = members.Parse([]byte(`{"members":[{"userId":"u-reka","email":"reka@example.com","displayName":"Réka","role":"member"}]}`))
+	held.l, err = members.Parse([]byte(`{"schemaVersion":1,"members":[{"userId":"u-reka","email":"reka@example.com","displayName":"Réka","sessionVersion":1,"role":"member"}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,6 +154,7 @@ func TestOfficeEditing(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/wopi/files/"+wopiID(p.ID, report.ID), nil)
 	req.Header.Set(SecretHeader, secret)
 	req.Header.Set(UserIDHeader, "u-bence")
+	req.Header.Set(RoleHeader, "member")
 	rec := httptest.NewRecorder()
 	main.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNotFound {
@@ -187,6 +188,7 @@ func openOffice(t *testing.T, h http.Handler, user string, place, item int64) of
 	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/places/%d/items/%d/office", place, item), nil)
 	req.Header.Set(SecretHeader, secret)
 	req.Header.Set(UserIDHeader, user)
+	req.Header.Set(RoleHeader, "member")
 	req.Header.Set("Origin", "https://files.example.com")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
