@@ -85,7 +85,7 @@ export const hu: Messages = {
 		untitledPresentation: "Névtelen bemutató.pptx",
 		editInBrowser: "Szerkesztés a böngészőben",
 		openInBrowser: "Megnyitás a böngészőben",
-		back: "Vissza",
+		back: "Vissza a Drive-ba",
 		opening: "Megnyitás…",
 		couldNotOpen: "Ezt a fájlt nem lehet megnyitni a böngészőben.",
 		couldNotStart: "A fájlt nem sikerült létrehozni. Próbáld újra.",

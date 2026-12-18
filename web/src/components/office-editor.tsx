@@ -14,8 +14,9 @@ export function editAddress(): { placeId: number; itemId: number } | null {
 }
 
 /**
- * The editor page: the file fills the screen, with its name and a way back above it. The token is posted into the
- * editor's frame, never put in the address. Closing the editor goes back to the folder the person came from.
+ * The editor page: the editor fills the screen, and its own title bar shows the file's name (where it can be renamed)
+ * and the close button. The token is posted into the editor's frame, never put in the address. Closing the editor goes
+ * back to the folder the person came from; when the file cannot be opened, a button under the reason does.
  */
 export function OfficeEditor({ placeId, itemId }: { placeId: number; itemId: number }) {
 	const session = useQuery({
@@ -52,14 +53,13 @@ export function OfficeEditor({ placeId, itemId }: { placeId: number; itemId: num
 
 	return (
 		<div className="flex h-dvh flex-col bg-background text-foreground">
-			<header className="flex h-12 shrink-0 items-center gap-3 border-b border-border bg-card px-3">
-				<a href="/" className="shrink-0 rounded-md px-2 py-1 text-sm hover:bg-muted">
-					{t.office.back}
-				</a>
-				<h1 className="min-w-0 truncate text-sm font-medium">{session.data?.name ?? t.office.opening}</h1>
-			</header>
 			{session.isError ? (
-				<p className="p-6 text-sm text-muted-foreground">{session.error instanceof Error ? session.error.message : t.office.couldNotOpen}</p>
+				<div className="flex flex-col items-start gap-4 p-6">
+					<p className="text-sm text-muted-foreground">{session.error instanceof Error ? session.error.message : t.office.couldNotOpen}</p>
+					<button type="button" onClick={back} className="rounded-md border border-border bg-card px-3 py-1.5 text-sm font-medium hover:bg-muted">
+						{t.office.back}
+					</button>
+				</div>
 			) : (
 				<>
 					<iframe name="office-frame" title={session.data?.name ?? t.office.opening} className="min-h-0 w-full flex-1 border-0" allow="clipboard-read; clipboard-write; fullscreen" />

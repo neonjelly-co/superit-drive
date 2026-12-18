@@ -310,6 +310,7 @@ func (s *Server) WOPIHandler() http.Handler {
 	mux.HandleFunc("GET /wopi/files/{file}", s.wopiCheckFileInfo)
 	mux.HandleFunc("GET /wopi/files/{file}/contents", s.wopiGetFile)
 	mux.HandleFunc("POST /wopi/files/{file}/contents", s.wopiPutFile)
+	mux.HandleFunc("POST /wopi/files/{file}", s.wopiRename)
 	return mux
 }
 

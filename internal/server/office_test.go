@@ -148,6 +148,49 @@ func TestOfficeEditing(t *testing.T) {
 		t.Fatalf("a file changed meanwhile: %d %s", clash.Code, clash.Body)
 	}
 
+	// Renaming from the editor's title bar: only whoever may rename the file in the Drive. Bence edits the file but
+	// may not add to Réka's My files, so he cannot rename it there or here.
+	if !strings.Contains(info.Body.String(), `"SupportsRename":true`) || !strings.Contains(info.Body.String(), `"UserCanRename":false`) {
+		t.Fatalf("an item editor's file info: %s", info.Body)
+	}
+	renameTo := func(token, requested string) *httptest.ResponseRecorder {
+		return wopiDo(t, wopiH, http.MethodPost, wopiPath(p.ID, report.ID), token, strings.NewReader("the document"), map[string]string{
+			"Content-Type": "application/octet-stream", "X-WOPI-Override": "RENAME_FILE", "X-WOPI-RequestedName": requested,
+		})
+	}
+	if rec := renameTo(editor.AccessToken, "Mine"); rec.Code != http.StatusNotFound {
+		t.Fatalf("an item editor's rename: %d %s", rec.Code, rec.Body)
+	}
+	owner := openOffice(t, main, "u-reka", p.ID, report.ID)
+	if rec := wopiDo(t, wopiH, http.MethodGet, wopiPath(p.ID, report.ID), owner.AccessToken, nil, nil); !strings.Contains(rec.Body.String(), `"UserCanRename":true`) {
+		t.Fatalf("the owner's file info: %s", rec.Body)
+	}
+	renamed := renameTo(owner.AccessToken, "Q3 +AOk-v")
+	var answer struct{ Name, Url string }
+	if err := json.Unmarshal(renamed.Body.Bytes(), &answer); err != nil || renamed.Code != http.StatusOK || answer.Name != "Q3 év" ||
+		!strings.HasSuffix(answer.Url, wopiPath(p.ID, report.ID)) {
+		t.Fatalf("rename: %d %s", renamed.Code, renamed.Body)
+	}
+	if got, err := x.Item(ctx, p.ID, report.ID); err != nil || got.Name != "Q3 év.docx" {
+		t.Fatalf("item after rename: %+v %v", got, err)
+	}
+	if rec := renameTo(owner.AccessToken, "Final.DOCX"); rec.Code != http.StatusOK {
+		t.Fatalf("a rename with the extension typed: %d %s", rec.Code, rec.Body)
+	}
+	if got, err := x.Item(ctx, p.ID, report.ID); err != nil || got.Name != "Final.docx" {
+		t.Fatalf("the extension typed again: %+v %v", got, err)
+	}
+	taken := renameTo(owner.AccessToken, "Other")
+	if taken.Code != http.StatusPreconditionRequired || !strings.Contains(taken.Body.String(), `"Message":"There is already something called “Other.docx” in that folder.`) {
+		t.Fatalf("a name already there: %d %s", taken.Code, taken.Body)
+	}
+	if rec := renameTo(owner.AccessToken, " "); rec.Code != http.StatusPreconditionRequired {
+		t.Fatalf("an empty name: %d %s", rec.Code, rec.Body)
+	}
+	if got, err := x.Item(ctx, p.ID, report.ID); err != nil || got.Name != "Final.docx" {
+		t.Fatalf("a refused rename changed the name: %+v %v", got, err)
+	}
+
 	if rec := wopiDo(t, wopiH, http.MethodGet, "/api/office", editor.AccessToken, nil, nil); rec.Code != http.StatusNotFound {
 		t.Fatalf("the office listener answered a member route: %d", rec.Code)
 	}

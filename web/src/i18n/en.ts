@@ -82,7 +82,7 @@ export const en = {
 		untitledPresentation: "Untitled presentation.pptx",
 		editInBrowser: "Edit in the browser",
 		openInBrowser: "Open in the browser",
-		back: "Back",
+		back: "Back to the Drive",
 		opening: "Opening…",
 		couldNotOpen: "This file could not be opened in the browser.",
 		couldNotStart: "The file could not be created. Try again.",

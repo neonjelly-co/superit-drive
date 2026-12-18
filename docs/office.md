@@ -39,6 +39,28 @@ directly while it was open.
 Where a member may upload, the sidebar offers Document, Spreadsheet and Presentation. Each is a blank file of that
 kind, uploaded like any other file, and then opened in the editor. A name already there keeps both.
 
+## Renaming
+
+The editor page is the editor alone: its title bar shows the file's name, and its close button goes back to the
+folder. When the file cannot be opened, the reason is shown with a button back to the Drive.
+
+Clicking the name in the title bar renames the file, for whoever may rename it in the Drive (an editor of the folder
+it is in), and no one else: for the rest the name is read-only (`UserCanRename` in CheckFileInfo). It is the same
+rename as in the Drive, under the same rules, and it changes the file's name only, not the title inside the document.
+
+- The file keeps its extension. A name typed with it ("Q3 budget.xlsx") or without it ("Q3 budget") both make
+  "Q3 budget.xlsx".
+- A name already in the folder is refused with the Drive's own reason, and the name stays as it was.
+- Collabora saves the file first if it has changes, renames it, then reloads it for everyone who has it open.
+
+On the wire: `POST /wopi/files/{file}` with `X-WOPI-Override: RENAME_FILE` and the name in UTF-7 in
+`X-WOPI-RequestedName`. The body is the document, already saved, and is not read. A refused name is answered 428 with
+the reason as `Message`: Collabora shows that to the person, and ignores `X-WOPI-InvalidFileNameError`. The reason is
+in English unless Collabora's call names another language.
+
+A file renamed in the Drive while it is open in the editor keeps its old name in the editor's title bar until it is
+opened again. Saving still works: the editor knows the file by its id, not its name.
+
 ## What is not in version 1
 
 - Guests and public links cannot edit.

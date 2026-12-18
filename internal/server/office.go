@@ -199,6 +199,8 @@ func (s *Server) wopiCheckFileInfo(w http.ResponseWriter, r *http.Request) {
 		"UserFriendlyName":        name,
 		"UserCanWrite":            access.Decide(opened.person, access.Edit, opened.access),
 		"UserCanNotWriteRelative": true,
+		"SupportsRename":          true,
+		"UserCanRename":           access.Decide(opened.person, access.Rename, opened.access),
 		"SupportsUpdate":          true,
 		"SupportsLocks":           false,
 		"LastModifiedTime":        opened.item.Changed.UTC().Format(time.RFC3339),
@@ -284,6 +286,69 @@ func (s *Server) wopiPutFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"LastModifiedTime": saved.Changed.UTC().Format(time.RFC3339)})
+}
+
+// wopiRename gives the file a new name in its folder, as the editor's title bar asks: whoever may rename it in the
+// Drive may rename it here, and no one else. The name comes in UTF-7 (X-WOPI-RequestedName); the file keeps its own
+// extension whether the name carries it or not. The body the editor sends along is the document, already saved, and
+// is not read. A name the Drive refuses is answered 428 with the reason as "Message", which is what the editor shows
+// (it does not read X-WOPI-InvalidFileNameError).
+//
+//	POST /wopi/files/{file}   X-WOPI-Override: RENAME_FILE   X-WOPI-RequestedName: Q3 budget
+//	200 {"Name": "Q3 budget", "Url": "<the file's WOPI address>"}
+func (s *Server) wopiRename(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("X-WOPI-Override") != "RENAME_FILE" {
+		w.WriteHeader(http.StatusNotImplemented)
+		return
+	}
+	opened, ok := s.wopiOpen(w, r, access.Rename)
+	if !ok {
+		return
+	}
+	requested, err := office.DecodeUTF7(r.Header.Get("X-WOPI-RequestedName"))
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	name := keepExtension(requested, opened.item.Name)
+	it, err := s.drive.Rename(r.Context(), opened.place, opened.item, name, drive.By{Member: opened.member.UserID})
+	var bad *drive.BadName
+	var taken *drive.Taken
+	lang := text.Of(r)
+	switch {
+	case errors.As(err, &bad):
+		writeJSON(w, http.StatusPreconditionRequired, map[string]any{"Message": bad.Why.In(lang)})
+		return
+	case errors.As(err, &taken):
+		writeJSON(w, http.StatusPreconditionRequired, map[string]any{"Message": takenThere.In(lang, taken.Name)})
+		return
+	case errors.Is(err, drive.ErrBusy):
+		writeJSON(w, http.StatusPreconditionRequired, map[string]any{"Message": beingChangedInside.In(lang, opened.item.Name)})
+		return
+	case err != nil:
+		s.wopiFail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"Name": strings.TrimSuffix(it.Name, pathExt(it.Name)),
+		"Url":  wopiSrc(s.office.WOPI, opened.place.ID, it.ID),
+	})
+}
+
+// keepExtension is the name the editor asked for with the file's own extension: one the person typed is taken off
+// first when it is that same extension, in any case, so "Q3 budget" and "Q3 budget.xlsx" both make "Q3 budget.xlsx".
+// Another extension typed stays part of the name. Spaces around the name are dropped; an empty name stays empty, for
+// the Drive to refuse.
+func keepExtension(requested, current string) string {
+	ext := pathExt(current)
+	base := strings.TrimSpace(requested)
+	if ext != "" && strings.EqualFold(pathExt(base), ext) {
+		base = strings.TrimSpace(base[:len(base)-len(ext)])
+	}
+	if base == "" {
+		return ""
+	}
+	return base + ext
 }
 
 func parseOfficeTime(raw string) (time.Time, bool) {
