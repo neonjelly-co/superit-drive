@@ -41,7 +41,7 @@ type Props = {
  * The details panel on the right of layout D (on a phone, a sheet from the bottom). It opens when one item is selected
  * (a click on its row, or its ⋯ on a phone) and holds the item's details, Open (a folder, or a file of a kind the
  * browser shows) and Download, who can see it and giving access (for whoever may share it), its public link (for
- * whoever may share it), and Rename, Move and Delete.
+ * whoever may share it). Rename and Move sit under its name; Delete stays at the bottom, apart from them.
  */
 export function DetailsPanel(props: Props) {
 	const { placeId, where, item, can, me, here, onClose, onOpen, onRename, onMove, onDelete, onShow, onAccessChanged, busy } = props;
@@ -49,13 +49,26 @@ export function DetailsPanel(props: Props) {
 	const move = onMove && can.includes("move");
 	const remove = onDelete && can.includes("delete");
 	const office = useOfficeFile(item.name);
-	const changes = !here && (rename || move || remove);
 	return (
 		<SidePanel label={t.details.label} closeLabel={t.details.close} onClose={onClose}>
 			<div className="flex items-start gap-3 pr-8 max-md:pr-12">
 				<FileIcon item={item} className="mt-0.5 size-6" />
 				<h2 className="min-w-0 text-lg font-semibold break-words">{item.name}</h2>
 			</div>
+			{!here && (rename || move) && (
+				<div className="mt-4 flex flex-wrap gap-2">
+					{rename && (
+						<Button onClick={onRename} disabled={busy}>
+							<PenLine aria-hidden /> {t.common.rename}
+						</Button>
+					)}
+					{move && (
+						<Button onClick={onMove} disabled={busy}>
+							<FolderInput aria-hidden /> {t.common.move}
+						</Button>
+					)}
+				</div>
+			)}
 			<dl className="mt-5 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
 				<dt className="text-muted-foreground">{t.details.kind}</dt>
 				<dd>{item.kind === "folder" ? t.details.folder : t.details.file}</dd>
@@ -151,26 +164,16 @@ export function DetailsPanel(props: Props) {
 				/>
 			)}
 
-			{changes && (
-				<div className="mt-8 flex flex-wrap gap-2 border-t border-border pt-5">
-					{rename && (
-						<Button onClick={onRename} disabled={busy}>
-							<PenLine aria-hidden /> {t.common.rename}
-						</Button>
-					)}
-					{move && (
-						<Button onClick={onMove} disabled={busy}>
-							<FolderInput aria-hidden /> {t.common.move}
-						</Button>
-					)}
-					{remove && (
+			{!here && remove && (
+				<>
+					<div className="mt-8 flex flex-wrap gap-2 border-t border-border pt-5">
 						<Button variant="danger" onClick={onDelete} disabled={busy}>
 							<Trash2 aria-hidden /> {t.common.delete}
 						</Button>
-					)}
-				</div>
+					</div>
+					<p className="mt-3 text-sm text-muted-foreground">{t.details.deleteNote}</p>
+				</>
 			)}
-			{changes && remove && <p className="mt-3 text-sm text-muted-foreground">{t.details.deleteNote}</p>}
 		</SidePanel>
 	);
 }

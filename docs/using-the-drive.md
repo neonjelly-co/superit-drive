@@ -85,6 +85,14 @@ It finds files and folders by name (never by what is in them) across everything 
   reading and says so (503), its connection free again. The bound is for everyone together: one member's many searches
   make another's wait, but never longer than that.
 
+## Renaming and moving
+
+A click on a row selects that item alone and opens its details panel on the right. Rename and Move sit right under its
+name, for whoever may do them there; Delete is at the bottom of the panel, away from them, with a note that what is
+deleted goes to the trash. Rename keeps the item in its folder and asks for the new name; a file's extension is part
+of the name the person types. A document open in Superit Office can also be renamed from the editor's title bar
+([office.md](office.md)).
+
 ## Selecting several
 
 In a folder's list each row has a tick box and the header a "select all"; a click elsewhere on a row selects it alone.
