@@ -62,9 +62,9 @@ func PersonKey(headerSecret string) []byte {
 	return keyFor(headerSecret, "superit-drive: office people")
 }
 
-// PersonID is the id the editor knows a person by, a member by their user id, a guest by theirs in the index, a visitor by
-// their link's with the opening. The editor tells everyone who has a file open the ids of all the others, so it is a made-up one: always the same
-// for the same person, and saying nothing of who they are or what the Drive calls them.
+// PersonID is the id the editor knows a person by: a member by their user id, a guest by theirs in the index, a visitor by
+// their link's with the opening. The editor tells everyone who has a file open the ids of all the others, so it is a
+// made-up one: always the same for the same person, and saying nothing of who they are or what the Drive calls them.
 func PersonID(key []byte, kind Kind, id string) string {
 	mac := hmac.New(sha256.New, key)
 	mac.Write([]byte(string(kind) + "|" + id))
