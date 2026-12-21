@@ -33,8 +33,8 @@ import (
 // it has another.
 type Key struct{ Place, Item int64 }
 
-// Limits are what drawings may take. Those at once, for all rooms together, are what the memory of a Drive in 64 MiB
-// has room for; they are to be measured again with several busy rooms.
+// Limits are what drawings may take. Those at once, for all rooms together, are what a Drive in 64 MiB has room for
+// beside its transfers, of which fewer are let go then (transfers.SpareForDrawings): test/memory measures it.
 type Limits struct {
 	// File is the longest file that is opened, images included, and as much as a room's images may take on disk.
 	File int64
@@ -53,7 +53,7 @@ type Limits struct {
 
 // DefaultLimits are the Drive's.
 var DefaultLimits = Limits{File: 64 << 20, Memory: 6 << 20, Elements: 20_000, Message: 1 << 20, Image: 8 << 20,
-	Rooms: 32, People: 100, AllMemory: 12 << 20, AllDisk: 512 << 20}
+	Rooms: 16, People: 50, AllMemory: 8 << 20, AllDisk: 512 << 20}
 
 // Timing is when a room saves.
 type Timing struct {

@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -22,6 +23,7 @@ import (
 	"github.com/neonjelly-co/superit-drive/internal/nickname"
 	"github.com/neonjelly-co/superit-drive/internal/sessions"
 	"github.com/neonjelly-co/superit-drive/internal/text"
+	"github.com/neonjelly-co/superit-drive/internal/transfers"
 )
 
 // Drawings: .excalidraw files, drawn in the Drive's own page (web/src/drawings) and kept by a room in the Drive for as
@@ -117,6 +119,7 @@ func (s *Server) openDrawing(w http.ResponseWriter, r *http.Request, c call) {
 		return
 	}
 	defer entry.Leave()
+	defer s.drawers.enter(s.slots)()
 	ses.Run(ctx, drawings.Key{Place: c.place.ID, Item: c.item.ID}, entry.May())
 }
 
@@ -136,6 +139,28 @@ func (s *Server) nameForOthers(m members.Member, lang text.Lang) string {
 		return nickname.For(s.nicknames, "member|"+m.UserID, lang)
 	}
 	return name
+}
+
+// drawers counts the people who have a drawing open. While there are any, transfers have fewer slots.
+type drawers struct {
+	mu      sync.Mutex
+	n       int
+	release func()
+}
+
+func (d *drawers) enter(slots *transfers.Gate) (leave func()) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.n++; d.n == 1 {
+		d.release = slots.Spare(transfers.SpareForDrawings)
+	}
+	return func() {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if d.n--; d.n == 0 {
+			d.release()
+		}
+	}
 }
 
 // drawingPerson is whoever made the call c, as the room of their drawing knows them. Each time the room reads or saves

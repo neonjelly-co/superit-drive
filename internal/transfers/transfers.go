@@ -23,6 +23,10 @@ const SocketBuffer = 256 << 10
 // Slots is how many transfers may be in flight at once.
 const Slots = 32
 
+// SpareForDrawings is how many of the Slots are not used while somebody has a drawing open: what the open drawings and
+// the people in them take at most (drawings.DefaultLimits) is about what so many transfers do.
+const SpareForDrawings = 8
+
 // OutsiderSlots is how many of the Slots outsiders may hold at once; members can always use the others.
 const OutsiderSlots = 8
 

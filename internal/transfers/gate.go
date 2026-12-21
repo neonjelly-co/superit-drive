@@ -44,7 +44,8 @@ const (
 //     new key is refused without a place, as if it had none, so that strangers sending new keys cost a bounded amount of
 //     memory however fast they send them.
 type Gate struct {
-	mu   sync.Mutex
+	mu sync.Mutex
+	// free is how many slots nobody holds. It is below zero while more are in use than Spare leaves.
 	free int
 	// outsiders is how many slots outsiders hold, those kept for an outsider's key included; never more than share.
 	outsiders, share int
@@ -285,6 +286,20 @@ func (g *Gate) giveBack(c Class) {
 	if c == Outsiders {
 		g.outsiders--
 	}
+}
+
+// Spare leaves n slots fewer to transfers until release is called, for something else that takes the memory they would.
+// No transfer is ended for it: those in flight above what is left go on, and none begins until they are over.
+func (g *Gate) Spare(n int) (release func()) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.free -= n
+	return sync.OnceFunc(func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		g.free += n
+		g.handOn()
+	})
 }
 
 // releaser gives the slot back, once however often it is called.

@@ -124,6 +124,7 @@ type Server struct {
 	sessions       *sessions.Register
 	// drawings are the rooms of open drawings (drawings.go), nil without any.
 	drawings *drawings.Rooms
+	drawers  drawers
 	// nicknames is the key of the names made up for people who have none to show (internal/nickname).
 	nicknames []byte
 	// The log's lines that anyone can cause, each written at most once in seldom.Each: a change refused for its Origin

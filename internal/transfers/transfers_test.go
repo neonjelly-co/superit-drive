@@ -522,3 +522,41 @@ func TestAnOwnersForgottenKeysMakeRoom(t *testing.T) {
 		t.Fatalf("%d owners and %d keys remembered, want none", len(g.owned), len(g.keys))
 	}
 }
+
+// While slots are spared for something else, transfers that are in flight go on, and none begins before as many are
+// over; when they are given back, those in line get them.
+func TestSparedSlots(t *testing.T) {
+	g := NewGate(3, 1)
+	a, _ := g.Try(Members, "")
+	b, _ := g.Try(Members, "")
+	back := g.Spare(2)
+	if _, ok := g.Try(Members, ""); ok {
+		t.Fatal("a slot was given though one more was in use than is left")
+	}
+	a()
+	if _, ok := g.Try(Members, ""); ok {
+		t.Fatal("a slot was given though all that are left were in use")
+	}
+	b()
+	c, ok := g.Try(Members, "")
+	if !ok {
+		t.Fatal("no slot was given though one is left")
+	}
+	if _, ok := g.Try(Members, "waits"); ok {
+		t.Fatal("two slots were given though one is left")
+	}
+	back()
+	back()
+	if _, ok := g.Try(Members, "waits"); !ok {
+		t.Fatal("whoever waited has no slot though all were given back")
+	}
+	c()
+	for i := range 2 {
+		if _, ok := g.Try(Members, ""); !ok {
+			t.Fatalf("only %d of the other two slots are free", i)
+		}
+	}
+	if _, ok := g.Try(Members, ""); ok {
+		t.Fatal("there are more slots than before")
+	}
+}
