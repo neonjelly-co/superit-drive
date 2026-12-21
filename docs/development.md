@@ -65,9 +65,7 @@ the copy of the index follow access changes that soon (see [The copy of the inde
 `SUPERIT_DRIVE_TEST_LINK_LIMIT` (bytes) and `SUPERIT_DRIVE_TEST_LINK_FILES` (files) are how much an upload-only link
 takes in before it is full, so a test need not send 10 GB or a thousand files (see [Upload-only links](public-links-and-guests.md#upload-only-links)); and
 `SUPERIT_DRIVE_TEST_SEARCH_MOST` (a Go duration) is how long a search may take before it is ended, so a test need not
-fill the index (see [Search](using-the-drive.md#search)); and
-`SUPERIT_DRIVE_TEST_OFFICE_OUTSIDERS=1` lets Superit Office take guests and visitors, once `DRIVE_OUTSIDE_OFFICE_URL` is set
-(see [Guests and visitors](office.md#guests-and-visitors)). A Drive
+fill the index (see [Search](using-the-drive.md#search)). A Drive
 built without the tag reads no such variable. Tests change the storage directly with the harness's own WebDAV client
 (`Drive.Storage`), including a `MOVE` that keeps a file's time (a storage that answered wrong for a while), `Fill`,
 which puts thousands of files straight onto the stand-in storage's disk, and `Snapshot` and `RollBack`, which copy the

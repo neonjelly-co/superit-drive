@@ -6,8 +6,8 @@ replaces the bytes. The old bytes are not kept in the trash, and there is no his
 snapshot is the way back to an earlier copy.
 
 Version 1 opens `.docx`, `.xlsx`, `.pptx`, `.odt`, `.ods` and `.odp`, and `.csv`. A viewer opens the file read-only.
-A guest and a visitor with a public link keep downloading, unless the editor takes them too (see
-[Guests and visitors](#guests-and-visitors)). Two members who open the same file edit it together: the
+Guests and visitors with a public link open files in it too, once it has an address for
+them (see [Guests and visitors](#guests-and-visitors)); without one they download. Two members who open the same file edit it together: the
 editor joins them into one session. The Drive does not lock the file itself.
 
 The editor is Collabora Online (the CODE image). The Drive does not run it. Whoever runs the Drive runs Collabora
@@ -64,9 +64,20 @@ With `DRIVE_OUTSIDE_OFFICE_URL` set, the Drive passes the editor on to guests an
 own address, behind the sign-in. That is a second host for the Drive itself, and why it is one is in
 [ADR 0003](adr/0003-the-online-editor-for-outsiders-has-a-host-of-its-own.md). Everything is the same for members.
 
-**No released Drive offers it yet.** The pages have no button that opens a file there for outsiders, so Superit Office
-still takes none of them, whatever the setting says. The Drive that the tests build has it on (see
-[Tests](development.md)).
+With that setting empty, or `DRIVE_OUTSIDE_EDITORS` off, nothing of it is there: guests and visitors download.
+
+**What they can do.** It is the same on a phone, where the editor has a screen of its own for small windows.
+
+- **A guest** has Open for the files the editor takes, wherever they see them, and changes them there if they are an editor
+  of the file. Where they may upload, they also have New (Document, Spreadsheet, Presentation). A new file is an upload of
+  theirs like any other: the same names and limits, labelled with their address, and counted as a use of their invitation.
+  The blank files are at `/s/guest/templates/`, for a guest who is signed in.
+- **A visitor with a view link** has Open beside Download, for a file at any depth in the linked folder. They read, search,
+  copy, print, present and download, also as a PDF, and change nothing. An upload-only link has nothing of this.
+
+**When a file does not open**, the page says why, in the person's language, and offers the download: it is too large, or too
+many documents are open (then with Try again). When access has ended there is no download, and the page says that the link
+does not work, or that the file is no longer shared with them.
 
 **What the reverse proxy does.** It passes that host on to the Drive's own port, without sign-in, with the `Host` header
 as it came, and lets WebSockets through. It removes `Drive-Secret`, `Remote-*` and the sign-in's cookies that a browser
@@ -100,11 +111,11 @@ it. A guest who may edit has the words for editing besides, and of the editor's 
 reach past the document or fetch an address. It is a list and not a list of what is closed, because a new version may
 add a message that does more than anyone here knows. A message that is not on it is left out, and the connection goes on. So
 closed to outsiders are the assistant, links to other documents, slides taken out of another presentation, saving to
-another place and older versions.
+another place and older versions. A visitor cannot answer the editor's dialogs, so what needs one (an EPUB, a PDF with choices, the
+word count on a phone) does nothing for them.
 
 **Limits.** At most 5 files are open in the editor for all outsiders together, 2 for each guest and 2 for each link.
 Members are not counted, and open files whatever the outsiders do. A file above 20 MB is not opened for an outsider.
-Each is told why, and offered the download.
 
 **When access ends** (the link or the invitation removed or over, sharing outside switched off, the file in the trash, the
 guest signed out everywhere), the connection is closed at once and the page says so. What the editor had not saved is
@@ -152,7 +163,7 @@ opened again. Saving still works: the editor knows the file by its id, not its n
 
 ## What is not in version 1
 
-- Guests and visitors cannot open a file in the editor (see [Guests and visitors](#guests-and-visitors)).
+- Visitors with a public link cannot change a file, whatever the link.
 - No version history, and a save does not put the old bytes in the trash.
 - No locks of the Drive's own. Collabora's session is what joins people in one file.
 - The worked example runs Collabora CODE `26.04.6.2.1`. CODE is a rolling release. A deployment that needs a supported
