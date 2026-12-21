@@ -122,6 +122,7 @@ export const en = {
 		replacedUnsaved: "What you drew last is only on this page: download a copy to keep it, then open it again.",
 		replacedNothing: "Open it again to see it as it is now.",
 		damaged: "This file could not be opened as a drawing: it is damaged, or it is not a drawing. You can still download it.",
+		linkOver: "This link does not work any more, or the drawing is not there. Ask whoever sent it to you.",
 		tooLarge: "This drawing is too large to be opened here. You can still download it, and open it in Excalidraw.",
 		busy: "Too many drawings are open right now. It is tried again in a moment.",
 		restarting: "The Drive is restarting. The drawing goes on in a moment.",

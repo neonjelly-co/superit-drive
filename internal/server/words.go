@@ -254,6 +254,13 @@ var (
 		"Ezen a linken keresztül már két dokumentum van nyitva. Próbáld újra, ha valamelyiket bezárták, vagy töltsd le a fájlt.")
 	outsidersFull = text.M("Too many guests and visitors have documents open right now. Try again later, or download the file.",
 		"Most túl sok vendégnek és látogatónak van nyitva dokumentuma. Próbáld újra később, vagy töltsd le a fájlt.")
+	guestsDrawings = text.M("You have drawings open in as many windows as you may. Close one of them, and try again.",
+		"Már annyi ablakban van nyitva rajzod, amennyiben lehet. Zárd be az egyiket, és próbáld újra.")
+	linksDrawings = text.M("As many people as may have drawings open through this link now. Try again later, or download the file.",
+		"Ezen a linken keresztül most már a lehető legtöbben néznek rajzot. Próbáld újra később, vagy töltsd le a fájlt.")
+	outsidersDrawings = text.M("Too many guests and visitors have drawings open right now. Try again later, or download the file.",
+		"Most túl sok vendégnek és látogatónak van nyitva rajza. Próbáld újra később, vagy töltsd le a fájlt.")
+	askFirst          = text.M("Open this drawing on its page.", "Ezt a rajzot a saját oldalán nyisd meg.")
 	editorNeedsScript = text.M("Opening a document in the browser needs JavaScript, which is switched off in yours.",
 		"A dokumentumok megnyitásához JavaScript kell, de az a böngésződben ki van kapcsolva.")
 	openAgain = text.M("This document cannot be opened from here any more. Go back to the file, and open it again.",

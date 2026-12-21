@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
@@ -29,7 +30,7 @@ import (
 // drawingsName is Drawings in the list of editors.
 const drawingsName = "drawings"
 
-// drawingsEditor is Drawings in the list of editors (editors.go). It takes no outsiders yet.
+// drawingsEditor is Drawings in the list of editors (editors.go).
 func (s *Server) drawingsEditor() editor {
 	return editor{
 		name: drawingsName,
@@ -40,10 +41,18 @@ func (s *Server) drawingsEditor() editor {
 			}
 			return []string{"excalidraw"}
 		},
+		outsiders: true,
+		limits:    drawingsOutside,
 		routes: []route{
 			// The page, for the file in its query, as Superit Office's is.
 			{pattern: "GET /drawing", action: access.Enter, policy: s.drawingsPolicy(), serve: s.serveInterface},
 			{pattern: "GET /api/places/{place}/items/{item}/drawing", action: access.Download, place: "place", item: "item", serve: s.openDrawing},
+
+			// The same for a guest, and for a visitor (drawingsoutside.go).
+			{pattern: "GET " + GuestPrefix + "/drawing", action: access.SignInAsGuest, guest: true, policy: s.drawingsPolicy(), serve: s.guestPage},
+			{pattern: "GET " + GuestPrefix + "/api/places/{place}/items/{item}/drawing", action: access.OpenAsGuest, guest: true, place: "place", item: "item", long: true, serve: s.openDrawing},
+			{pattern: "GET /s/{token}/items/{item}/drawing", action: access.OpenThroughLink, link: "token", item: "item", policy: s.drawingsPolicy(), serve: s.visitorDrawing},
+			{pattern: "GET /s/{token}/items/{item}/drawing/live", action: access.OpenThroughLink, link: "token", item: "item", long: true, serve: s.openDrawing},
 		},
 	}
 }
@@ -73,18 +82,38 @@ func (s *Server) drawingsPolicy() string {
 // refused from its page, so the page asks first without one, and gets any refusal with its reason.
 //
 //	GET /api/places/{place}/items/{item}/drawing
-//	200 {"name": "Plan.excalidraw", "canWrite": true}
+//	GET /s/guest/api/places/{place}/items/{item}/drawing[?opening=…]
+//	GET /s/{token}/items/{item}/drawing/live[?opening=…]
+//	200 {"name": "Plan.excalidraw", "canWrite": true[, "opening": "…"]}
 func (s *Server) openDrawing(w http.ResponseWriter, r *http.Request, c call) {
+	opening := ""
+	if c.isOutsider() {
+		opening = s.drawingOpening(r, c)
+	}
 	if s.drawings == nil || c.item == nil || c.item.Folder {
 		s.refuse(w, r, http.StatusNotFound, notHere)
 		return
 	}
-	if e, ok := s.editorFor(c.item.Name, c.link != nil || c.guest != nil); !ok || e.name != drawingsName {
+	if e, ok := s.editorFor(c.item.Name, c.isOutsider()); !ok || e.name != drawingsName {
 		s.refuse(w, r, http.StatusConflict, noEditor)
 		return
 	}
 	if !opensWebSocket(r) {
-		writeJSON(w, http.StatusOK, map[string]any{"name": c.item.Name, "canWrite": mayChange(c.person, c.access)})
+		out := map[string]any{"name": c.item.Name, "canWrite": mayChange(c.person, c.access)}
+		if c.isOutsider() {
+			if !s.drawingHasRoom(w, r, c) {
+				return
+			}
+			if out["opening"] = r.URL.Query().Get("opening"); opening == "" {
+				out["opening"] = s.newDrawingOpening(c)
+				s.used(r, c)
+			}
+		}
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
+	if c.isOutsider() && opening == "" {
+		s.refuse(w, r, http.StatusForbidden, askFirst)
 		return
 	}
 	// guard saw that it comes from the Drive's own page (fromOwnPage): what the library would compare the Origin with
@@ -98,7 +127,7 @@ func (s *Server) openDrawing(w http.ResponseWriter, r *http.Request, c call) {
 	ws.SetReadLimit(max(drawings.DefaultLimits.Image, int64(drawings.DefaultLimits.Message)) + 64<<10)
 	// The connection is the session's from here on, and its end the context's: Go's server no longer watches it.
 	ctx := context.WithoutCancel(r.Context())
-	ses := s.drawings.Session(s.drawingPerson(r, c), conn)
+	ses := s.drawings.Session(s.drawingPerson(r, c, opening), conn)
 	entry, err := s.enterSession(r, c, drawingsName, func(now sessions.May) {
 		if now == sessions.Nothing {
 			// Whoever lost it because it is in the trash is told that. drawingAgain tells the two apart.
@@ -149,14 +178,23 @@ func (d *drawers) enter(slots *transfers.Gate) (leave func()) {
 	}
 }
 
-// drawingPerson is whoever made the call c, as the room of their drawing knows them. Each time the room reads or saves
-// the file as them, it is decided again.
-func (s *Server) drawingPerson(r *http.Request, c call) drawings.Person {
+// drawingPerson is whoever made the call c, an outsider with the opening given, as the room of their drawing knows
+// them. Each time the room reads or saves the file as them, it is decided again.
+func (s *Server) drawingPerson(r *http.Request, c call, opening string) drawings.Person {
+	id := "member|" + c.member.UserID
+	switch {
+	case c.link != nil:
+		id = "opening|" + opening
+	case c.guest != nil:
+		id = "guest|" + strconv.FormatInt(c.guest.ID, 10)
+	}
 	return drawings.Person{
-		File: c.item.Name,
-		ID:   c.member.UserID,
-		Name: func(lang text.Lang) string { return s.shownName(c, "", lang) },
-		Lang: text.Of(r),
+		File:     c.item.Name,
+		ID:       id,
+		Outsider: c.isOutsider(),
+		Visitor:  c.link != nil,
+		Name:     func(lang text.Lang) string { return s.shownName(c, opening, lang) },
+		Lang:     text.Of(r),
 		Load: func(ctx context.Context) (io.ReadCloser, time.Time, error) {
 			now, err := s.drawingAgain(ctx, r, c)
 			if err != nil {

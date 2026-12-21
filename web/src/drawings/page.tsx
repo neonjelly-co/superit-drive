@@ -14,10 +14,11 @@ import "./page.css";
 import type { AppState, BinaryFileData, ExcalidrawImperativeAPI, ExcalidrawInitialDataState } from "@excalidraw/excalidraw/types";
 import { ArrowLeft, Download } from "lucide-react";
 import { Component, type ComponentProps, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { api } from "../api";
+
 import { lang, t } from "../i18n";
 import { type Canvas, Connection, type Element, type Image, type Peer, type Pointer, type Settings, type Status } from "./connection";
 import { ready } from "./merge";
+import { type Source, inPlace } from "./source";
 import { collaborators, People, persons } from "./people";
 import { onlyImage } from "./scene-files";
 
@@ -138,9 +139,9 @@ class ExcalidrawCanvas implements Canvas {
 	}
 }
 
-function back() {
+function back(home: string) {
 	if (window.history.length > 1) window.history.back();
-	else window.location.assign("./");
+	else window.location.assign(home);
 }
 
 /**
@@ -170,7 +171,13 @@ const linkTo = (id: string) => {
 	return to.href;
 };
 
+/** The page for a member or a guest. */
 export default function DrawingPage({ placeId, itemId }: { placeId: number; itemId: number }) {
+	const [source] = useState(() => inPlace(placeId, itemId));
+	return <Drawing source={source} />;
+}
+
+export function Drawing({ source }: { source: Source }) {
 	const [data, setData] = useState<ExcalidrawInitialDataState | null>(null);
 	const [status, setStatus] = useState<Status | null>(null);
 	const [peers, setPeers] = useState<readonly Peer[]>([]);
@@ -185,11 +192,7 @@ export default function DrawingPage({ placeId, itemId }: { placeId: number; item
 	const connection = useRef<Connection | null>(null);
 
 	useEffect(() => {
-		const drive = {
-			ask: () => api.drawing(placeId, itemId),
-			connect: () => new WebSocket(api.drawingAddress(placeId, itemId)),
-		};
-		const c = new Connection(drive, canvas, setStatus);
+		const c = new Connection(source, canvas, setStatus);
 		connection.current = c;
 		const online = () => c.retry();
 		const leaving = (e: BeforeUnloadEvent) => {
@@ -214,7 +217,7 @@ export default function DrawingPage({ placeId, itemId }: { placeId: number; item
 			window.removeEventListener("pageshow", shownAgain);
 			c.dispose();
 		};
-	}, [placeId, itemId, canvas]);
+	}, [source, canvas]);
 
 	const name = status?.name.replace(/\.excalidraw$/i, "") ?? "";
 	useEffect(() => {
@@ -267,7 +270,7 @@ export default function DrawingPage({ placeId, itemId }: { placeId: number; item
 	return (
 		<div className="drawing flex h-dvh flex-col bg-background text-foreground">
 			<header className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-card px-2">
-				<button type="button" onClick={back} title={t.drawings.back} aria-label={t.drawings.back} className="rounded-md p-2 hover:bg-muted">
+				<button type="button" onClick={() => back(source.home)} title={t.drawings.back} aria-label={t.drawings.back} className="rounded-md p-2 hover:bg-muted">
 					<ArrowLeft className="size-4" />
 				</button>
 				<h1 className="min-w-0 truncate text-sm font-medium">{name || t.drawings.whiteboard}</h1>
@@ -292,7 +295,7 @@ export default function DrawingPage({ placeId, itemId }: { placeId: number; item
 								{t.drawings.downloadCopy}
 							</button>
 						) : (
-							<a href={api.downloadUrl(placeId, itemId)} className={button}>
+							<a href={source.download} className={button}>
 								{t.drawings.downloadCopy}
 							</a>
 						))}
@@ -304,7 +307,7 @@ export default function DrawingPage({ placeId, itemId }: { placeId: number; item
 						fallback={
 							<div className="flex flex-col items-start gap-4 p-6">
 								<p className="text-sm text-muted-foreground">{t.drawings.couldNotShow}</p>
-								<a href={api.downloadUrl(placeId, itemId)} className={button}>
+								<a href={source.download} className={button}>
 									{t.drawings.downloadCopy}
 								</a>
 							</div>

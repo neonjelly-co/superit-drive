@@ -420,6 +420,8 @@ export class ApiError extends Error {
 			signIn?: boolean;
 			/** For a guest: what was given to them is not available now, as sharing outside the project is off (403). */
 			unavailable?: boolean;
+			/** Whether the answer did not say why: the message is only about its number. */
+			unsaid?: boolean;
 		} = {},
 	) {
 		super(message);
@@ -469,6 +471,7 @@ async function call<T>(method: string, path: string, body?: unknown, signal?: Ab
 			retryAfter: Number(res.headers.get("Retry-After")) || undefined,
 			signIn: data?.signIn,
 			unavailable: data?.unavailable,
+			unsaid: typeof data?.error !== "string",
 		});
 	}
 	return data as T;
@@ -568,12 +571,11 @@ export const api = {
 			"POST",
 			`${base}/places/${placeId}/items/${itemId}/office`,
 		),
-	/** Whether a drawing can be opened, before drawingAddress is. */
-	drawing: (placeId: number, itemId: number) =>
-		call<{ name: string; canWrite: boolean }>("GET", `${base}/places/${placeId}/items/${itemId}/drawing`),
-	/** Where a drawing is open: a WebSocket's address (src/drawings). */
-	drawingAddress: (placeId: number, itemId: number) =>
-		new URL(`${base}/places/${placeId}/items/${itemId}/drawing?lang=${lang}`, window.location.origin.replace(/^http/, "ws")).href,
+	/** Where a drawing is open: a WebSocket's address too (src/drawings/source.ts). */
+	drawingAddress: (placeId: number, itemId: number) => `${base}/places/${placeId}/items/${itemId}/drawing`,
+	/** Whether the drawing at an address can be opened, asked before it is. An outsider has the opening they got at first. */
+	drawing: (address: string, opening?: string) =>
+		call<{ name: string; canWrite: boolean; opening?: string }>("GET", opening ? `${address}?opening=${encodeURIComponent(opening)}` : address),
 	members: () => call<{ members: Member[] }>("GET", `${base}/members`).then((r) => r.members),
 	/** My files first, then every shared folder the person has a role on. */
 	places: () => call<{ places: Place[] }>("GET", `${base}/places`).then((r) => r.places),

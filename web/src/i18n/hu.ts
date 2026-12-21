@@ -126,6 +126,7 @@ export const hu: Messages = {
 		replacedUnsaved: "Amit utoljára rajzoltál, csak ezen az oldalon van meg: tölts le egy másolatot, ha meg akarod tartani, aztán nyisd meg újra.",
 		replacedNothing: "Nyisd meg újra, hogy lásd, milyen most.",
 		damaged: "Ezt a fájlt nem lehet rajzként megnyitni: sérült, vagy nem rajz. Letölteni továbbra is tudod.",
+		linkOver: "Ez a link már nem működik, vagy a rajz nincs ott. Kérdezd meg azt, akitől kaptad.",
 		tooLarge: "Ez a rajz túl nagy ahhoz, hogy itt megnyíljon. Letölteni továbbra is tudod, és megnyithatod az Excalidraw-ban.",
 		busy: "Most túl sok rajz van nyitva. Az oldal hamarosan újra próbálja.",
 		restarting: "A Drive újraindul. A rajz hamarosan folytatódik.",

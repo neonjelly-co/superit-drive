@@ -39,9 +39,12 @@ export function pick(chosenHere: Lang | undefined, browser: readonly string[]): 
 	return "en";
 }
 
-/** Loads the words of the page's language. Call once, and render only when it is done. */
-export async function start(): Promise<void> {
-	lang = pick(chosen(), navigator.languages ?? [navigator.language]);
+/**
+ * Loads the words of the page's language: the one its address names, for a visitor's page. Call once, and render only
+ * when it is done.
+ */
+export async function start(named?: string | null): Promise<void> {
+	lang = pick(named === "en" || named === "hu" ? named : named === undefined ? chosen() : undefined, navigator.languages ?? [navigator.language]);
 	t = lang === "hu" ? (await import("./hu")).hu : (await import("./en")).en;
 	document.documentElement.lang = lang;
 }

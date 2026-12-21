@@ -124,6 +124,8 @@ type Server struct {
 	officeKey, ticketKey, personKey []byte
 	// nameKey is the key of the names made up for people who have none to show (shownName).
 	nameKey []byte
+	// openingKey signs what an outsider's page brings along of the drawing it has open (drawingsoutside.go).
+	openingKey []byte
 	// outside is what passes the editor on to guests and visitors (officeproxy.go).
 	outside outsideOffice
 	// editors are what opens files in the browser to work on them, and outsideEditors whether guests and visitors may
@@ -167,6 +169,7 @@ func New(c Config) *Server {
 		ticketKey:       office.TicketKey(c.HeaderSecret),
 		personKey:       office.PersonKey(c.HeaderSecret),
 		nameKey:         nameKey(c.HeaderSecret),
+		openingKey:      openingKey(c.HeaderSecret),
 		outside:         newOutsideOffice(),
 		outsideEditors:  c.OutsideEditors,
 		drawings:        c.Drawings}
