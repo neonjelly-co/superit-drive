@@ -155,7 +155,7 @@ func TestADrawingIsDrawnSavedAndOpenedAgain(t *testing.T) {
 		t.Fatalf("the editors: %s", res.Body)
 	}
 	page := c.Get(t, fmt.Sprintf("/drawing?place=%d&item=%d", placeID, plan.ID))
-	if policy := page.Header.Get("Content-Security-Policy"); !strings.HasPrefix(policy, "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; ") ||
+	if policy := page.Header.Get("Content-Security-Policy"); !strings.HasPrefix(policy, "default-src 'none'; script-src 'self'; ") ||
 		!strings.Contains(policy, "connect-src 'self' ws://drive.test;") {
 		t.Fatalf("the page's policy: %q", policy)
 	}

@@ -1,0 +1,16 @@
+/*
+ * What of Excalidraw the Drive does not have, and that no setting of it takes away. Its dialogs are not in the page's
+ * own elements but beside them, so it is named by Excalidraw's own class.
+ */
+
+/* Its library: of the sidebar only the search is left. */
+.excalidraw .default-sidebar-trigger,
+.excalidraw [role="tab"][aria-controls$="-library"],
+.excalidraw li[data-testid="addToLibrary"],
+/* Other websites in a drawing; diagrams from Mermaid, and the heading above them. */
+.excalidraw [data-testid="toolbar-embeddable"],
+.excalidraw [data-testid="toolbar-laser"] ~ *,
+/* The links to Excalidraw's own pages. */
+.excalidraw .HelpDialog__header {
+  display: none !important;
+}

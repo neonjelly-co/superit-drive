@@ -1,0 +1,239 @@
+// The connection of an open drawing, against a Drive and a canvas made up here: what is sent, what is sent again, and
+// what the person is told. The Drive's side of the same messages is tested in internal/drawings. Run with `bun test`.
+import { afterEach, describe, expect, test } from "bun:test";
+import { type Canvas, Connection, type Element, type Image, type Settings, type Status, usual } from "./connection";
+
+const times = { ...usual, together: 2, again: 5, longest: 20, silence: 100, image: 40 };
+const soon = (ms = 15) => new Promise((resolve) => setTimeout(resolve, ms));
+
+type Message = { type: string; n?: number; elements?: Element[]; images?: string[]; appState?: Settings };
+
+/** A WebSocket whose other end is the test. */
+class Socket {
+	binaryType = "";
+	bufferedAmount = 0;
+	closed = false;
+	onmessage: ((e: { data: unknown }) => void) | null = null;
+	onclose: ((e: { code: number; reason: string }) => void) | null = null;
+	got: Message[] = [];
+	send(data: string | Uint8Array) {
+		if (this.closed) return;
+		this.got.push(typeof data === "string" ? JSON.parse(data) : { type: "bytes", images: [JSON.parse(new TextDecoder().decode(data)).id] });
+	}
+	close() {
+		this.closed = true;
+	}
+	says(m: object) {
+		this.onmessage?.({ data: JSON.stringify(m) });
+	}
+	drops(reason = "", code = 1006) {
+		this.closed = true;
+		this.onclose?.({ code, reason });
+	}
+	changes = () => this.got.filter((m) => m.type === "change");
+	takes(refused: object[] = []) {
+		this.says({ type: "taken", n: this.changes().at(-1)?.n, refused });
+	}
+}
+
+const el = (id: string, version = 1, more: Partial<Element> & { big?: string } = {}): Element => ({ id, version, versionNonce: 1, ...more });
+
+class Page implements Canvas {
+	scene = new Map<string, Element>();
+	set: Settings = {};
+	images = new Map<string, Image>();
+	busy = "";
+	open(elements: Element[]) {
+		this.merge(elements);
+	}
+	merge(elements: Element[]) {
+		for (const e of elements) {
+			const mine = this.scene.get(e.id);
+			if (e.id !== this.busy && (!mine || e.version >= mine.version)) this.scene.set(e.id, e);
+		}
+	}
+	elements = () => [...this.scene.values()];
+	settings = () => this.set;
+	unfinished = (e: Element) => e.id === "dot";
+	image = (id: string) => this.images.get(id);
+	addImage(i: Image) {
+		this.images.set(i.id, i);
+	}
+	draw(...elements: Element[]) {
+		for (const e of elements) this.scene.set(e.id, e);
+	}
+}
+
+let connection: Connection | undefined;
+afterEach(() => connection?.dispose());
+
+async function open(message: object = {}, refuses?: () => { status: number; message: string } | undefined) {
+	const sockets: Socket[] = [];
+	const page = new Page();
+	const told: Status[] = [];
+	const c = new Connection(
+		{
+			ask: async () => {
+				const no = refuses?.();
+				if (no) throw no;
+				return { name: "Plan.excalidraw", canWrite: true };
+			},
+			connect: () => {
+				sockets.push(new Socket());
+				return sockets.at(-1) as unknown as WebSocket;
+			},
+		},
+		page,
+		(s) => told.push(s),
+		times,
+	);
+	connection = c;
+	await soon(1);
+	sockets[0]?.says({ type: "open", may: "change", name: "Plan.excalidraw", elements: [], images: [], appState: {}, ...message });
+	return { c, page, sockets, told, drawn: (...e: Element[]) => (page.draw(...e), c.touched()), last: () => sockets.at(-1) as Socket };
+}
+
+describe("an open drawing", () => {
+	test("is not changed by opening it", async () => {
+		const { c, sockets } = await open({ elements: [el("a", 3)] });
+		c.touched();
+		await soon();
+		expect(sockets[0]?.got).toEqual([]);
+		expect(c.status).toMatchObject({ phase: "open", canChange: true, unsent: false });
+	});
+
+	test("sends what is newer here, once, and nothing unfinished", async () => {
+		const { c, page, last, drawn } = await open({ elements: [el("a", 3), el("b", 1)] });
+		drawn(el("a", 4), el("c"), el("dot"), el("gone", 2, { isDeleted: true }), el("b", 2, { isDeleted: true }));
+		expect(c.wouldLose()).toBe(true);
+		page.set = { viewBackgroundColor: "#fff" };
+		await soon();
+		expect(last().changes().map((m) => [m.elements?.map((e) => e.id), m.appState])).toEqual([[["a", "b", "c"], { viewBackgroundColor: "#fff" }]]);
+		expect(c.wouldLose()).toBe(true); // it has not said that it has them
+		last().takes();
+		await soon();
+		expect(last().got.length).toBe(1);
+		expect(c.wouldLose()).toBe(false);
+		expect(c.status.unsent).toBe(false);
+	});
+
+	test("does not send back what others drew, and takes it later when the element was in use", async () => {
+		const { page, last, c } = await open({ elements: [el("a")] });
+		page.busy = "a";
+		last().says({ type: "change", elements: [el("a", 5), el("b", 2)] });
+		await soon();
+		expect(page.scene.get("a")?.version).toBe(1);
+		page.busy = "";
+		c.touched();
+		await soon();
+		expect(page.scene.get("a")?.version).toBe(5);
+		expect(last().changes()).toEqual([]);
+	});
+
+	test("sends a large drawing in parts, and waits when the Drive does not keep up", async () => {
+		const { last, drawn } = await open();
+		drawn(...Array.from({ length: 40 }, (_, i) => el(`e${i}`, 1, { big: "x".repeat(60_000) })));
+		await soon();
+		expect(last().changes().length).toBeLessThanOrEqual(5);
+		for (let i = 0; i < 20; i++) {
+			last().takes();
+			await soon(1);
+		}
+		const ids = last().changes().flatMap((m) => m.elements?.map((e) => e.id) ?? []);
+		expect(ids.length).toBe(40);
+		expect(new Set(ids).size).toBe(40);
+	});
+
+	test("sends an image before its element, and asks for those it lacks", async () => {
+		const { page, last, drawn, c } = await open({ elements: [el("far", 1, { fileId: "f" })], images: ["f"] });
+		expect(last().got).toEqual([{ type: "want", images: ["f"] }]);
+		drawn(el("p", 1, { fileId: "g" }));
+		await soon();
+		expect(last().changes()).toEqual([]); // still being read
+		page.images.set("g", { id: "g", dataURL: "data:image/png;base64,AAAA" });
+		c.touched();
+		await soon();
+		expect(last().got.slice(1).map((m) => m.type)).toEqual(["bytes", "change"]);
+	});
+
+	test("tells what the Drive does not take, until it is gone", async () => {
+		const { c, last, drawn } = await open();
+		drawn(el("a"));
+		await soon();
+		last().takes([{ id: "a", why: "full" }]);
+		expect(c.status.refused).toBe("full");
+		expect(c.wouldLose()).toBe(true);
+		drawn(el("a", 2, { isDeleted: true }));
+		await soon();
+		last().takes();
+		await soon();
+		expect(c.status.refused).toBeUndefined();
+		expect(c.wouldLose()).toBe(false);
+	});
+
+	test("warns when a save failed", async () => {
+		const { c, last } = await open();
+		last().says({ type: "save", state: "failed", why: "full" });
+		expect(c.status).toMatchObject({ save: "failed", saveWhy: "full" });
+		expect(c.wouldLose()).toBe(true);
+		last().says({ type: "save", state: "saved" });
+		expect(c.wouldLose()).toBe(false);
+	});
+
+	test("sends nothing for a viewer, and says when what was drawn is lost", async () => {
+		const { c, last, drawn } = await open();
+		last().says({ type: "may", may: "view" });
+		drawn(el("a"));
+		await soon();
+		expect(last().got).toEqual([]);
+		expect(c.status).toMatchObject({ canChange: false, unsent: true });
+	});
+});
+
+describe("a connection that is lost", () => {
+	test("is made again, and what the Drive lacks is sent then: also what it never confirmed", async () => {
+		const { c, page, sockets, last, drawn } = await open();
+		drawn(el("a"));
+		await soon();
+		last().drops();
+		expect(c.status).toMatchObject({ phase: "lost", unsent: true, canChange: true });
+		drawn(el("b"));
+		await soon(40);
+		expect(sockets.length).toBe(2);
+		last().says({ type: "open", may: "change", elements: [el("theirs")], images: [], appState: {} });
+		await soon();
+		expect(page.scene.has("theirs")).toBe(true);
+		expect(last().changes().flatMap((m) => m.elements?.map((e) => e.id))).toEqual(["a", "b"]);
+		last().takes();
+		expect(c.status).toMatchObject({ phase: "open", unsent: false });
+	});
+
+	test("is one on which nothing moves any more", async () => {
+		const { c, last, drawn, sockets } = await open();
+		await soon(200);
+		expect(c.status.phase).toBe("open"); // silence is no loss while nothing is due
+		drawn(el("a"));
+		await soon(250);
+		expect(sockets.length).toBeGreaterThan(1);
+		expect(last().closed).toBe(false);
+	});
+
+	test("is not tried again when the Drive ended it for good", async () => {
+		for (const [reason, phase] of [["restarting", "lost"], ["busy", "lost"], ["no-access", "ended"], ["replaced", "ended"], ["damaged", "ended"]] as const) {
+			const { c, last } = await open();
+			last().says({ type: "closed", why: reason });
+			expect([reason, c.status.phase, c.status.why]).toEqual([reason, phase, reason]);
+			c.dispose();
+		}
+		const { c } = await open({}, () => ({ status: 404, message: "Not here." }));
+		expect(c.status).toMatchObject({ phase: "ended", message: "Not here." });
+	});
+});
+
+test("leaving sends what was drawn in the last moment", async () => {
+	const { c, last, drawn } = await open();
+	drawn(el("a"));
+	c.dispose();
+	expect(last().changes().length).toBe(1);
+	expect(last().closed).toBe(true);
+});

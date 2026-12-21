@@ -1,0 +1,398 @@
+// The page of a drawing: Excalidraw below a bar with the drawing's name and whether it is saved. What is drawn goes
+// through connection.ts; here is what is Excalidraw's about it.
+import {
+	CaptureUpdateAction,
+	Excalidraw,
+	MainMenu,
+	isInvisiblySmallElement,
+	reconcileElements,
+	restoreElements,
+	serializeAsJSON,
+} from "@excalidraw/excalidraw";
+import "@excalidraw/excalidraw/index.css";
+import "./page.css";
+import type { AppState, BinaryFileData, ExcalidrawImperativeAPI, ExcalidrawInitialDataState } from "@excalidraw/excalidraw/types";
+import { ArrowLeft, Download } from "lucide-react";
+import { Component, type ComponentProps, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { api } from "../api";
+import { lang, t } from "../i18n";
+import { type Canvas, Connection, type Element, type Image, type Settings, type Status } from "./connection";
+import { onlyImage } from "./scene-files";
+
+type Scene = ReturnType<ExcalidrawImperativeAPI["getSceneElementsIncludingDeleted"]>;
+type LinkOpen = NonNullable<ComponentProps<typeof Excalidraw>["onLinkOpen"]>;
+
+/** The settings of a drawing that belong to it, each with what it may be: a file, and another browser, can say anything. */
+const settingsShared: { [key: string]: (v: unknown) => boolean } = {
+	viewBackgroundColor: (v) => typeof v === "string" && /^[#a-zA-Z0-9(),.% ]{0,64}$/.test(v),
+	gridSize: (v) => Number.isInteger(v) && (v as number) > 0 && (v as number) < 10_000,
+	gridStep: (v) => Number.isInteger(v) && (v as number) > 0 && (v as number) < 10_000,
+	gridModeEnabled: (v) => typeof v === "boolean",
+};
+
+const settingsOf = (from: object): Settings => Object.fromEntries(Object.entries(from).filter(([k, v]) => settingsShared[k]?.(v)));
+
+/**
+ * Elements as Excalidraw takes them, without those it cannot show. An "iframe" is a page that Excalidraw makes of code in
+ * the drawing: it is never shown here, and stays in the file.
+ */
+function shown(elements: readonly Element[]): Scene {
+	return elements.flatMap((e) => {
+		if (!e || typeof e !== "object" || (e as { type?: unknown }).type === "iframe") return [];
+		try {
+			return restoreElements([e] as never, null) as unknown as Scene;
+		} catch {
+			return [];
+		}
+	});
+}
+
+/** The drawing on the page, for the connection. */
+class ExcalidrawCanvas implements Canvas {
+	api: ExcalidrawImperativeAPI | null = null;
+	/** Whether Excalidraw shows the drawing that was opened. What comes before that waits. */
+	private loaded = false;
+	private waiting: (() => void)[] = [];
+	private opened: Scene = [];
+	private before: Settings = {};
+	private mine: Settings = {};
+
+	constructor(private readonly start: (data: ExcalidrawInitialDataState) => void) {}
+
+	open(elements: Element[], settings: Settings) {
+		this.opened = shown(elements);
+		this.start({ elements: this.opened, appState: settingsOf(settings) as Partial<AppState>, scrollToContent: true });
+	}
+
+	/** Excalidraw has changed something, or only shows it again. */
+	changed(state: AppState) {
+		if (!this.api) return;
+		const now = settingsOf(state);
+		if (!this.loaded) {
+			this.loaded = true;
+			this.opened = [];
+			this.before = now;
+			for (const next of this.waiting) next();
+			this.waiting = [];
+			return;
+		}
+		for (const [k, v] of Object.entries(now)) if (v !== this.before[k]) this.mine = { ...this.mine, [k]: v };
+		this.before = now;
+	}
+
+	merge(elements: Element[], settings: Settings) {
+		if (!this.loaded || !this.api) {
+			this.waiting.push(() => this.merge(elements, settings));
+			return;
+		}
+		const state = this.api.getAppState();
+		const remote = shown(elements) as Parameters<typeof reconcileElements>[1];
+		const appState = settingsOf(settings);
+		this.before = { ...this.before, ...appState };
+		this.mine = Object.fromEntries(Object.entries(this.mine).filter(([k]) => !(k in appState)));
+		this.api.updateScene({
+			elements: reconcileElements(this.api.getSceneElementsIncludingDeleted(), remote, state),
+			appState: appState as Pick<AppState, "viewBackgroundColor">,
+			// What others draw is not this person's to undo.
+			captureUpdate: CaptureUpdateAction.NEVER,
+		});
+	}
+
+	elements(): readonly Element[] {
+		return this.loaded && this.api ? this.api.getSceneElementsIncludingDeleted() : this.opened;
+	}
+
+	settings = () => this.mine;
+	unfinished = (e: Element) => isInvisiblySmallElement(e as never);
+	image = (id: string) => this.api?.getFiles()[id as never] as Image | undefined;
+
+	addImage(image: Image) {
+		if (!this.loaded || !this.api) {
+			this.waiting.push(() => this.addImage(image));
+			return;
+		}
+		if (image.dataURL.startsWith("data:image/")) this.api.addFiles([image as unknown as BinaryFileData]);
+	}
+
+	/** The drawing as it is on this page, as an .excalidraw file. */
+	file(): Blob | null {
+		if (!this.api) return null;
+		const json = serializeAsJSON(this.api.getSceneElementsIncludingDeleted(), this.api.getAppState(), this.api.getFiles(), "local");
+		return new Blob([json], { type: "application/json" });
+	}
+}
+
+function back() {
+	if (window.history.length > 1) window.history.back();
+	else window.location.assign("./");
+}
+
+/**
+ * Opens a link of a drawing: a page or a mail address in a new tab, which gets no hand on this one. Anything else, such
+ * as a script, does nothing. A link to an element of this drawing goes there.
+ */
+const openLink = (canvas: ExcalidrawCanvas): LinkOpen => (element, event) => {
+	event.preventDefault();
+	let to: URL;
+	try {
+		to = new URL(element.link ?? "", window.location.href);
+	} catch {
+		return;
+	}
+	if (to.origin === window.location.origin && to.pathname === window.location.pathname) {
+		const id = to.searchParams.get("element");
+		const target = canvas.api?.getSceneElements().find((e) => e.id === id || e.groupIds.includes(id ?? ""));
+		if (target) canvas.api?.scrollToContent(target, { fitToContent: true, animate: true });
+		return;
+	}
+	if (["http:", "https:", "mailto:"].includes(to.protocol)) window.open(to.href, "_blank", "noopener,noreferrer");
+};
+
+const linkTo = (id: string) => {
+	const to = new URL(window.location.href);
+	to.searchParams.set("element", id);
+	return to.href;
+};
+
+export default function DrawingPage({ placeId, itemId }: { placeId: number; itemId: number }) {
+	const [data, setData] = useState<ExcalidrawInitialDataState | null>(null);
+	const [status, setStatus] = useState<Status | null>(null);
+	const [canvas] = useState(() => new ExcalidrawCanvas(setData));
+	const connection = useRef<Connection | null>(null);
+
+	useEffect(() => {
+		const drive = {
+			ask: () => api.drawing(placeId, itemId),
+			connect: () => new WebSocket(api.drawingAddress(placeId, itemId)),
+		};
+		const c = new Connection(drive, canvas, setStatus);
+		connection.current = c;
+		const online = () => c.retry();
+		const leaving = (e: BeforeUnloadEvent) => {
+			if (c.wouldLose()) e.preventDefault();
+		};
+		// A browser that keeps the page for "back" would keep it without its connection.
+		const shownAgain = (e: PageTransitionEvent) => {
+			if (e.persisted) window.location.reload();
+		};
+		window.addEventListener("online", online);
+		window.addEventListener("beforeunload", leaving);
+		window.addEventListener("pageshow", shownAgain);
+		return () => {
+			window.removeEventListener("online", online);
+			window.removeEventListener("beforeunload", leaving);
+			window.removeEventListener("pageshow", shownAgain);
+			c.dispose();
+		};
+	}, [placeId, itemId, canvas]);
+
+	const name = status?.name.replace(/\.excalidraw$/i, "") ?? "";
+	useEffect(() => {
+		if (name) document.title = name;
+	}, [name]);
+
+	// Saving is the Drive's, and there is no other file to open over this one: the browser's own answer to these keys
+	// would be about the page.
+	useEffect(() => {
+		const keys = (e: KeyboardEvent) => {
+			if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === "s" || e.key === "o")) e.preventDefault();
+		};
+		window.addEventListener("keydown", keys);
+		return () => window.removeEventListener("keydown", keys);
+	}, []);
+
+	const drawn = useCallback(
+		(_: unknown, state: AppState) => {
+			canvas.changed(state);
+			connection.current?.touched();
+		},
+		[canvas],
+	);
+
+	const downloadCopy = () => {
+		const file = canvas.file();
+		if (!file) return;
+		const a = document.createElement("a");
+		a.href = URL.createObjectURL(file);
+		a.download = status?.name || t.drawings.untitled;
+		a.click();
+		setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+	};
+
+	const note = status && noteOf(status, data !== null);
+	return (
+		<div className="drawing flex h-dvh flex-col bg-background text-foreground">
+			<header className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-card px-2">
+				<button type="button" onClick={back} title={t.drawings.back} aria-label={t.drawings.back} className="rounded-md p-2 hover:bg-muted">
+					<ArrowLeft className="size-4" />
+				</button>
+				<h1 className="min-w-0 truncate text-sm font-medium">{name || t.drawings.whiteboard}</h1>
+				<p role="status" className="ml-auto shrink-0 pr-2 text-xs text-muted-foreground">
+					{status && data && <Saved status={status} />}
+				</p>
+			</header>
+			{note && (
+				<div role="alert" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-card px-4 py-2 text-sm">
+					<p className={`min-w-0 basis-64 grow ${note.bad ? "text-destructive" : "text-attention"}`}>{note.text}</p>
+					{note.again && (
+						<button type="button" onClick={() => window.location.reload()} className={button}>
+							{t.drawings.openAgain}
+						</button>
+					)}
+					{note.copy &&
+						(data ? (
+							<button type="button" onClick={downloadCopy} className={button}>
+								{t.drawings.downloadCopy}
+							</button>
+						) : (
+							<a href={api.downloadUrl(placeId, itemId)} className={button}>
+								{t.drawings.downloadCopy}
+							</a>
+						))}
+				</div>
+			)}
+			<main className="min-h-0 flex-1" onDropCapture={dropped(canvas)}>
+				{data ? (
+					<Boundary
+						fallback={
+							<div className="flex flex-col items-start gap-4 p-6">
+								<p className="text-sm text-muted-foreground">{t.drawings.couldNotShow}</p>
+								<a href={api.downloadUrl(placeId, itemId)} className={button}>
+									{t.drawings.downloadCopy}
+								</a>
+							</div>
+						}
+					>
+						<Whiteboard canvas={canvas} data={data} name={name} canChange={status?.canChange ?? false} drawn={drawn} downloadCopy={downloadCopy} />
+					</Boundary>
+				) : (
+					status?.phase !== "ended" && <p className="p-6 text-sm text-muted-foreground">{t.drawings.opening}</p>
+				)}
+			</main>
+		</div>
+	);
+}
+
+const button = "shrink-0 rounded-md border border-border bg-card px-3 py-1.5 text-sm font-medium text-foreground hover:bg-muted";
+
+type WhiteboardProps = {
+	canvas: ExcalidrawCanvas;
+	data: ExcalidrawInitialDataState;
+	name: string;
+	canChange: boolean;
+	drawn: (elements: unknown, state: AppState) => void;
+	downloadCopy: () => void;
+};
+
+/** Excalidraw, without what the Drive does in its place or does not do. */
+function Whiteboard({ canvas, data, name, canChange, drawn, downloadCopy }: WhiteboardProps) {
+	const [onLinkOpen] = useState(() => openLink(canvas));
+	return (
+		<Excalidraw
+			excalidrawAPI={(a) => {
+				canvas.api = a;
+			}}
+			initialData={data}
+			onChange={drawn}
+			name={name}
+			viewModeEnabled={!canChange}
+			langCode={lang === "hu" ? "hu-HU" : "en"}
+			theme="light"
+			autoFocus
+			handleKeyboardGlobally
+			aiEnabled={false}
+			validateEmbeddable={false}
+			onLinkOpen={onLinkOpen}
+			generateLinkForSelection={linkTo}
+			UIOptions={{ canvasActions: { loadScene: false, saveToActiveFile: false, toggleTheme: false } }}
+		>
+			<MainMenu>
+				<MainMenu.Item onSelect={downloadCopy} icon={<Download />}>
+					{t.drawings.downloadCopy}
+				</MainMenu.Item>
+				<MainMenu.DefaultItems.SaveAsImage />
+				<MainMenu.DefaultItems.SearchMenu />
+				<MainMenu.DefaultItems.Help />
+				{canChange && (
+					<>
+						<MainMenu.DefaultItems.ClearCanvas />
+						<MainMenu.Separator />
+						<MainMenu.DefaultItems.ChangeCanvasBackground />
+					</>
+				)}
+			</MainMenu>
+		</Excalidraw>
+	);
+}
+
+/** Lets only images be dropped, and only as images (scene-files.ts). */
+const dropped = (canvas: ExcalidrawCanvas) => (event: React.DragEvent) => {
+	const again = event.nativeEvent as DragEvent & { cleaned?: boolean };
+	const [file] = again.dataTransfer?.files ?? [];
+	if (again.cleaned || !file || !again.target) return;
+	event.preventDefault();
+	event.stopPropagation();
+	const { target, clientX, clientY } = again;
+	void onlyImage(file).then((image) => {
+		if (!image) {
+			canvas.api?.setToast({ message: t.drawings.onlyImages, closable: true, duration: 6000 });
+			return;
+		}
+		const dataTransfer = new DataTransfer();
+		dataTransfer.items.add(image);
+		target.dispatchEvent(Object.assign(new DragEvent("drop", { bubbles: true, cancelable: true, clientX, clientY, dataTransfer }), { cleaned: true }));
+	});
+};
+
+/** Whether the drawing is saved, in a word or two. */
+function Saved({ status }: { status: Status }) {
+	if (status.phase === "ended") return null;
+	if (status.phase === "lost") return <span className="text-attention">{t.drawings.notConnected}</span>;
+	if (!status.canChange) return t.drawings.viewOnly;
+	if (status.save === "failed" || status.refused) return <span className="text-destructive">{t.drawings.notSaved}</span>;
+	return status.unsent || status.save === "waiting" ? t.drawings.saving : t.drawings.saved;
+}
+
+type Note = { text: string; bad?: boolean; again?: boolean; copy?: boolean };
+
+/** What the person has to know, and may do about it. */
+export function noteOf(s: Status, shown: boolean): Note | null {
+	const d = t.drawings;
+	if (s.phase === "ended") {
+		const unsaved = shown && (s.unsent || s.save !== "saved");
+		if (s.message) return { text: s.message, bad: true, copy: unsaved };
+		switch (s.why) {
+			case "no-access":
+				return { text: d.noAccess, bad: true, copy: unsaved };
+			case "gone":
+				return { text: d.gone, bad: true, copy: unsaved };
+			case "replaced":
+				return { text: d.replaced, bad: true, again: true, copy: shown };
+			case "damaged":
+				return { text: d.damaged, bad: true, copy: true };
+			case "too-large":
+				return { text: d.tooLarge, bad: true, copy: true };
+			default:
+				return { text: d.ended, bad: true, again: true, copy: unsaved };
+		}
+	}
+	if (s.phase === "lost") {
+		const why = s.why === "busy" ? d.busy : s.why === "restarting" ? d.restarting : (s.message ?? d.lost);
+		return { text: shown && s.canChange ? `${why} ${d.keepOpen}` : why };
+	}
+	if (s.refused) return { text: s.refused === "full" ? d.tooMuch : d.notTaken, bad: true, copy: true };
+	if (s.save === "failed") {
+		return { text: s.saveWhy === "full" ? d.full : s.saveWhy === "no-access" ? d.mayNotSave : d.couldNotSave, bad: true, copy: true };
+	}
+	if (s.phase === "open" && !s.canChange && s.unsent) return { text: d.nowViewer, bad: true, copy: true };
+	return null;
+}
+
+/** Says so when a drawing breaks the page, instead of an empty one. */
+class Boundary extends Component<{ fallback: ReactNode; children: ReactNode }, { broken: boolean }> {
+	override state = { broken: false };
+	static getDerivedStateFromError = () => ({ broken: true });
+	override render() {
+		return this.state.broken ? this.props.fallback : this.props.children;
+	}
+}

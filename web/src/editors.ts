@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { LucideIcon } from "lucide-react";
 import { type ComponentType, useEffect, useSyncExternalStore } from "react";
 import { api, pagesRoot } from "./api";
+import { drawingsEditor } from "./drawings";
 import { officeEditor } from "./office";
 
 /** A kind of new file that an editor makes: one button of New. */
@@ -28,7 +29,7 @@ export type Editor = {
 };
 
 /** Every editor the interface knows. Which open here, and what, is for the Drive to say. */
-export const editors: Editor[] = [officeEditor];
+export const editors: Editor[] = [officeEditor, drawingsEditor];
 
 /** The files each available editor opens, by their extensions, under the editor's name. */
 let available: ReadonlyMap<string, readonly string[]> = new Map();

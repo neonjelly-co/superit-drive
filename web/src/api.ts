@@ -568,6 +568,12 @@ export const api = {
 			"POST",
 			`${base}/places/${placeId}/items/${itemId}/office`,
 		),
+	/** Whether a drawing can be opened, before drawingAddress is. */
+	drawing: (placeId: number, itemId: number) =>
+		call<{ name: string; canWrite: boolean }>("GET", `${base}/places/${placeId}/items/${itemId}/drawing`),
+	/** Where a drawing is open: a WebSocket's address (src/drawings). */
+	drawingAddress: (placeId: number, itemId: number) =>
+		new URL(`${base}/places/${placeId}/items/${itemId}/drawing`, window.location.origin.replace(/^http/, "ws")).href,
 	members: () => call<{ members: Member[] }>("GET", `${base}/members`).then((r) => r.members),
 	/** My files first, then every shared folder the person has a role on. */
 	places: () => call<{ places: Place[] }>("GET", `${base}/places`).then((r) => r.places),

@@ -1,0 +1,464 @@
+// An open drawing's connection to the Drive: what is drawn here goes to the room the Drive keeps for the drawing, and
+// what others draw comes from it (internal/drawings; the messages are in message.go there). It knows nothing of the page
+// or of Excalidraw: the drawing is behind Canvas.
+//
+// `known` is what the Drive has, as far as this side can tell: each element's version. Whatever the canvas has newer
+// than that is sent. So nothing has to be remembered while there is no connection: when there is one again the Drive
+// says what it has, and the same comparison finds what it lacks.
+
+/** An element of a drawing, as far as this side reads it. */
+export type Element = {
+	readonly id: string;
+	readonly version: number;
+	readonly versionNonce: number;
+	readonly isDeleted?: boolean;
+	readonly fileId?: string | null;
+};
+/** An image of a drawing, as the file has it. */
+export type Image = { readonly id: string; readonly dataURL: string };
+/** The settings that belong to the drawing. */
+export type Settings = { readonly [key: string]: unknown };
+
+export type Canvas = {
+	/** Shows the drawing that was opened, the first time. */
+	open(elements: Element[], settings: Settings): void;
+	/** Puts what others drew into the drawing. */
+	merge(elements: Element[], settings: Settings): void;
+	/** Every element of the drawing, those deleted since it was opened with isDeleted. */
+	elements(): readonly Element[];
+	settings(): Settings;
+	/** Whether an element is nothing yet: one that is only being started. */
+	unfinished(e: Element): boolean;
+	image(id: string): Image | undefined;
+	addImage(image: Image): void;
+};
+
+/** Why the Drive ended it, or does not take or save something (internal/drawings/message.go). */
+export type Reason = string;
+
+export type Status = {
+	/**
+	 * "opening" until the drawing is there; "open"; "lost" while the connection is gone, and is being tried again; and
+	 * "ended" when it will not be.
+	 */
+	phase: "opening" | "open" | "lost" | "ended";
+	/** Why, when it ended or was lost: a reason of the Drive's, or a refusal in words for the person (message). */
+	why?: Reason;
+	message?: string;
+	name: string;
+	canChange: boolean;
+	/** What was drawn here that the Drive does not have. */
+	unsent: boolean;
+	/** The file: "saved" holds what the Drive has, "waiting" will, "failed" could not be written (saveWhy). */
+	save: "saved" | "waiting" | "failed";
+	saveWhy?: Reason;
+	/** Set when the Drive does not take something that is drawn here: "full" or "invalid". */
+	refused?: Reason;
+};
+
+/** How the connection reaches the Drive. */
+export type Drive = {
+	/** Asks whether the drawing can be opened: throws with status and message when it cannot. */
+	ask(): Promise<{ name: string; canWrite: boolean }>;
+	connect(): WebSocket;
+};
+
+/** Times in milliseconds. */
+export const usual = {
+	/** What changes within this is sent together. */
+	together: 100,
+	/** Without a sign from the Drive that long while it owes an answer, the connection counts as gone. */
+	silence: 15_000,
+	/** The first wait before trying again; it doubles up to the longest. */
+	again: 1_000,
+	longest: 30_000,
+	/** How long an element waits for its image. */
+	image: 10_000,
+};
+
+/** The most elements' bytes sent in one message, and how many messages go without an answer. */
+const BATCH = 256 << 10;
+const AHEAD = 4;
+
+/** Reasons that pass: the same drawing can be opened again in a while. */
+const PASSING = new Set<Reason>(["busy", "storage", "restarting", "broken"]);
+
+type Known = { version: number; nonce: number };
+const newer = (e: Element, than: Known | undefined) =>
+	!than || e.version > than.version || (e.version === than.version && e.versionNonce < than.nonce);
+const knownOf = (e: Element): Known => ({ version: e.version, nonce: e.versionNonce });
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+export class Connection {
+	status: Status = { phase: "opening", name: "", canChange: false, unsent: false, save: "saved" };
+
+	private ws: WebSocket | null = null;
+	private disposed = false;
+	private opened = false;
+	/** Whether the first message, the whole drawing, came over this connection. */
+	private ready = false;
+	private tries = 0;
+	/** When the Drive last said something, or something last went out to it, while it owed an answer. */
+	private lastWord = 0;
+	private left = 0;
+
+	private known = new Map<string, Known>();
+	private knownSettings: Settings = {};
+	/** Images the Drive has, or that are on their way to it. */
+	private there = new Set<string>();
+	private sentImages: string[] = [];
+	private refusedImages = new Set<string>();
+	private wanted = new Set<string>();
+	/** Changes not yet answered: the elements in each, by its number. */
+	private sent = new Map<number, string[]>();
+	private n = 0;
+	private refused = new Map<string, Reason>();
+	/** When an element began to wait for its image. */
+	private waiting = new Map<string, number>();
+	/** Others' elements the canvas did not take, because the one here was being changed. */
+	private later = new Map<string, Element>();
+	private limits = { message: 1 << 20, image: 8 << 20 };
+
+	private pushing: ReturnType<typeof setTimeout> | undefined;
+	private retrying: ReturnType<typeof setTimeout> | undefined;
+	private readonly watching: ReturnType<typeof setInterval>;
+
+	constructor(
+		private readonly drive: Drive,
+		private readonly canvas: Canvas,
+		private readonly changed: (status: Status) => void,
+		private readonly times = usual,
+	) {
+		this.watching = setInterval(() => this.watch(), times.silence / 5);
+		void this.connect();
+	}
+
+	/** Something may have been drawn: called as often as it likes. */
+	touched() {
+		if (this.disposed || !this.opened) return;
+		this.pushing ??= setTimeout(() => this.push(), this.times.together);
+		if (!this.status.unsent && this.lacks()) this.say({ unsent: true });
+	}
+
+	/** Tries at once, as when the network is back. */
+	retry() {
+		if (this.disposed || this.status.phase !== "lost" || this.ws || !this.retrying) return;
+		clearTimeout(this.retrying);
+		void this.connect();
+	}
+
+	/** Whether closing the page now would lose something. */
+	wouldLose(): boolean {
+		const unsaved = this.status.phase === "ended" ? this.status.save !== "saved" : this.status.save === "failed";
+		return this.opened && (unsaved || this.lacks());
+	}
+
+	/** Ends it: what was drawn in the last moment is sent first. */
+	dispose() {
+		if (this.disposed) return;
+		if (this.opened) this.push();
+		this.disposed = true;
+		clearTimeout(this.pushing);
+		clearTimeout(this.retrying);
+		clearInterval(this.watching);
+		this.ws?.close(1000);
+		this.ws = null;
+	}
+
+	private say(news: Partial<Status>) {
+		const next = { ...this.status, ...news };
+		const same = (Object.keys(next) as (keyof Status)[]).every((k) => next[k] === this.status[k]);
+		this.status = next;
+		if (!same && !this.disposed) this.changed(next);
+	}
+
+	private async connect() {
+		this.retrying = undefined;
+		try {
+			// A browser says nothing of why a WebSocket was refused, so it is asked for first.
+			const { name } = await this.drive.ask();
+			if (this.disposed) return;
+			this.say({ name });
+			const ws = this.drive.connect();
+			ws.binaryType = "arraybuffer";
+			this.ws = ws;
+			this.ready = false;
+			this.lastWord = Date.now();
+			ws.onmessage = (e: MessageEvent) => {
+				if (this.ws !== ws) return;
+				this.lastWord = Date.now();
+				try {
+					if (typeof e.data === "string") this.hear(JSON.parse(e.data));
+					else this.gotImage(JSON.parse(new TextDecoder().decode(e.data as ArrayBuffer)));
+				} catch (error) {
+					console.error("a message from the Drive could not be used", error);
+				}
+			};
+			ws.onclose = (e: CloseEvent) => {
+				if (this.ws === ws) this.over(e.code === 1006 ? "" : e.reason);
+			};
+		} catch (error) {
+			if (this.disposed) return;
+			const { status, message } = error as { status?: number; message?: string };
+			// 404: gone, or no longer theirs. 409: no drawing. Anything else may pass.
+			if (status === 404 || status === 409 || status === 403) this.end({ message });
+			else this.lose({ message });
+		}
+	}
+
+	/** The connection is gone, for a reason if the Drive gave one. */
+	private over(why: Reason) {
+		const ws = this.ws;
+		this.ws = null;
+		ws?.close();
+		if (why && !PASSING.has(why)) this.end({ why, message: undefined });
+		else this.lose({ why: why || undefined, message: undefined });
+	}
+
+	private end(news: Partial<Status>) {
+		this.forget();
+		clearInterval(this.watching);
+		this.say({ ...news, phase: "ended", canChange: false, unsent: this.opened && this.lacks() });
+	}
+
+	private lose(news: Partial<Status>) {
+		this.forget();
+		const wait = Math.min(this.times.again * 2 ** this.tries, this.times.longest);
+		this.tries++;
+		this.retrying = setTimeout(() => void this.connect(), wait * (0.5 + Math.random() / 2));
+		this.say({ ...news, phase: "lost", unsent: this.opened && this.lacks() });
+	}
+
+	/** What was on its way over the last connection never arrived, for all this side knows. */
+	private forget() {
+		this.ready = false;
+		for (const ids of this.sent.values()) for (const id of ids) this.known.delete(id);
+		for (const id of this.sentImages) this.there.delete(id);
+		this.sent.clear();
+		this.sentImages = [];
+		this.wanted.clear();
+	}
+
+	private hear(m: unknown) {
+		if (!isObject(m)) return;
+		const elements = (Array.isArray(m.elements) ? m.elements : []) as Element[];
+		const settings = isObject(m.appState) ? m.appState : {};
+		switch (m.type) {
+			case "open": {
+				this.ready = true;
+				this.tries = 0;
+				this.known = new Map(elements.map((e) => [e.id, knownOf(e)]));
+				this.there = new Set(Array.isArray(m.images) ? (m.images as string[]) : []);
+				this.refused.clear();
+				this.refusedImages.clear();
+				if (isObject(m.limits)) this.limits = { ...this.limits, ...m.limits };
+				const canChange = m.may === "change";
+				if (this.opened) {
+					// What was set here while there was no connection stays; the elements say themselves which is newer.
+					const mine = this.settingsChanged();
+					this.take(elements, Object.fromEntries(Object.entries(settings).filter(([k]) => !(k in mine))));
+					this.knownSettings = settings;
+				} else {
+					this.opened = true;
+					this.knownSettings = settings;
+					this.canvas.open(elements, settings);
+				}
+				this.say({ phase: "open", why: undefined, message: undefined, canChange, refused: undefined, name: typeof m.name === "string" ? m.name : this.status.name });
+				this.want();
+				this.push();
+				break;
+			}
+			case "change":
+				for (const e of elements) if (newer(e, this.known.get(e.id))) this.known.set(e.id, knownOf(e));
+				this.knownSettings = { ...this.knownSettings, ...settings };
+				this.take(elements, settings);
+				this.want();
+				this.touched();
+				break;
+			case "taken":
+				this.taken(Number(m.n), Array.isArray(m.refused) ? (m.refused as { id: string; why: Reason }[]) : []);
+				break;
+			case "image": {
+				const id = this.sentImages.shift();
+				if (id !== undefined && m.why) {
+					this.there.delete(id);
+					// The storage of the Drive failed: worth another try. Too large or no image: not with this one.
+					if (m.why !== "failed") this.refusedImages.add(id);
+					this.say({ refused: String(m.why) });
+				}
+				this.touched();
+				break;
+			}
+			case "save":
+				this.say({ save: m.state === "failed" || m.state === "waiting" ? m.state : "saved", saveWhy: typeof m.why === "string" ? m.why : undefined });
+				break;
+			case "may":
+				this.say({ canChange: m.may === "change", unsent: this.lacks() });
+				break;
+			case "closed":
+				this.over(typeof m.why === "string" ? m.why : "");
+				break;
+		}
+	}
+
+	/** Puts others' elements on the canvas, and keeps those it did not take for the next time. */
+	private take(elements: Element[], settings: Settings) {
+		if (elements.length === 0 && Object.keys(settings).length === 0) return;
+		this.canvas.merge(elements, settings);
+		const here = new Map(this.canvas.elements().map((e) => [e.id, e]));
+		for (const e of elements) {
+			const mine = here.get(e.id);
+			if (mine && newer(e, knownOf(mine))) this.later.set(e.id, e);
+			else this.later.delete(e.id);
+		}
+	}
+
+	private taken(n: number, refused: { id: string; why: Reason }[]) {
+		for (const [number, ids] of this.sent) {
+			if (number > n) continue;
+			this.sent.delete(number);
+			for (const id of ids) this.refused.delete(id);
+		}
+		if (refused.length > 0) {
+			const deleted = new Set(this.canvas.elements().filter((e) => e.isDeleted).map((e) => e.id));
+			for (const { id, why } of refused) if (!deleted.has(id)) this.refused.set(id, why);
+		}
+		this.noteRefused();
+		this.push();
+	}
+
+	private noteRefused() {
+		const [why] = this.refused.values();
+		if (this.refusedImages.size > 0) {
+			const used = new Set(this.canvas.elements().filter((e) => !e.isDeleted).map((e) => e.fileId));
+			for (const id of this.refusedImages) if (!used.has(id)) this.refusedImages.delete(id);
+		}
+		this.say({ refused: why ?? (this.refusedImages.size > 0 ? "full" : undefined) });
+	}
+
+	private gotImage(image: unknown) {
+		if (!isObject(image) || typeof image.id !== "string" || typeof image.dataURL !== "string") return;
+		this.canvas.addImage(image as Image);
+	}
+
+	/** Asks for the images the drawing shows and this page does not have. */
+	private want() {
+		const images: string[] = [];
+		for (const e of this.canvas.elements()) {
+			const id = e.fileId;
+			if (!id || e.isDeleted || this.wanted.has(id) || this.canvas.image(id)) continue;
+			this.wanted.add(id);
+			images.push(id);
+		}
+		if (images.length > 0) this.ws?.send(JSON.stringify({ type: "want", images }));
+	}
+
+	private settingsChanged(): Settings {
+		return Object.fromEntries(Object.entries(this.canvas.settings()).filter(([k, v]) => v !== this.knownSettings[k] && this.opened));
+	}
+
+	/** Whether an element here is one the Drive should have and does not. A deleted one it never had is nothing to it. */
+	private due(e: Element): boolean {
+		const known = this.known.get(e.id);
+		return newer(e, known) && !(e.isDeleted ? !known : this.canvas.unfinished(e));
+	}
+
+	private lacks(): boolean {
+		if (this.sent.size > 0 || this.sentImages.length > 0 || this.refused.size > 0 || this.refusedImages.size > 0) return true;
+		return this.canvas.elements().some((e) => this.due(e));
+	}
+
+	/** Sends what the Drive lacks, as far as it keeps up. */
+	private push() {
+		clearTimeout(this.pushing);
+		this.pushing = undefined;
+		if (this.later.size > 0) this.take([...this.later.values()], {});
+		const ws = this.ws;
+		if (!ws || !this.ready || !this.status.canChange) {
+			this.say({ unsent: this.opened && this.lacks() });
+			return;
+		}
+		let batch: string[] = [];
+		let ids: string[] = [];
+		let size = 0;
+		let appState = this.settingsChanged();
+		const send = () => {
+			if (batch.length === 0 && Object.keys(appState).length === 0) return;
+			this.n++;
+			ws.send(`{"type":"change","n":${this.n},"elements":[${batch.join(",")}],"appState":${JSON.stringify(appState)}}`);
+			this.sent.set(this.n, ids);
+			this.owe();
+			this.knownSettings = { ...this.knownSettings, ...appState };
+			batch = [];
+			ids = [];
+			size = 0;
+			appState = {};
+		};
+		let held = false;
+		for (const e of this.canvas.elements()) {
+			if (e.fileId && !e.isDeleted && !this.imageSent(ws, e.id, e.fileId)) {
+				held = true;
+				continue;
+			}
+			if (!this.due(e)) continue;
+			if (this.sent.size >= AHEAD) break; // more goes when these are answered
+			const text = JSON.stringify(e);
+			this.known.set(e.id, knownOf(e));
+			// Each character is a byte or more.
+			if (text.length * 3 > this.limits.message && new TextEncoder().encode(text).length > this.limits.message - 1024) {
+				this.refused.set(e.id, "full");
+				continue;
+			}
+			if (size + text.length > BATCH) send();
+			batch.push(text);
+			ids.push(e.id);
+			size += text.length;
+		}
+		send();
+		if (held && !this.pushing) this.pushing = setTimeout(() => this.push(), Math.min(1000, this.times.image / 4));
+		this.noteRefused();
+		this.say({ unsent: this.lacks() });
+	}
+
+	/** Sends an element's image unless the Drive has it. False: the image is not here yet, and the element waits. */
+	private imageSent(ws: WebSocket, element: string, id: string): boolean {
+		if (this.there.has(id) || this.refusedImages.has(id)) return true;
+		const image = this.canvas.image(id);
+		if (!image) {
+			// One that is being read, or one of others' that comes from the Drive. Neither may hold the element for ever.
+			if (this.known.has(element)) return true;
+			const since = this.waiting.get(id) ?? Date.now();
+			this.waiting.set(id, since);
+			return Date.now() - since > this.times.image;
+		}
+		this.waiting.delete(id);
+		if (this.sentImages.length > 0) return false; // one at a time: they are large
+		// The id is first, so that the Drive knows it before the rest has come.
+		const record = new TextEncoder().encode(JSON.stringify({ id, ...(image as object) }));
+		if (record.length > this.limits.image) {
+			this.refusedImages.add(id);
+			return true;
+		}
+		ws.send(record);
+		this.there.add(id);
+		this.sentImages.push(id);
+		this.owe();
+		return true;
+	}
+
+	/** Something was sent that the Drive answers. */
+	private owe() {
+		if (this.sent.size + this.sentImages.length === 1) this.lastWord = Date.now();
+	}
+
+	/** Gives a connection up on which nothing moves any more, though an answer is due. */
+	private watch() {
+		const ws = this.ws;
+		if (!ws) return;
+		const left = ws.bufferedAmount;
+		if (left !== this.left) this.lastWord = Date.now(); // it still goes out
+		this.left = left;
+		const due = !this.ready || this.sent.size > 0 || this.sentImages.length > 0;
+		if (due && Date.now() - this.lastWord > this.times.silence) this.over("");
+	}
+}

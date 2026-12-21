@@ -9,7 +9,8 @@
 //   - Go's own standard library and runtime, whose texts are kept in static/ (a Go installation does not always carry
 //     them, and the file must not depend on which Go wrote it);
 //   - the npm packages the interface's `dependencies` reach, which are the ones a browser is sent, each with its
-//     licence files. What only builds the interface (devDependencies) is not in the Drive;
+//     licence files. What only builds the interface (devDependencies) is not in the Drive, and neither is what is left
+//     out of it on purpose (leftOut). A package that comes without its licence has it in static/ (withoutTheirs);
 //   - the CA certificates the image carries, which are named in a paragraph here.
 //
 // The file is the same whoever writes it, so the test next to this one fails when a dependency changed and the file was
@@ -41,7 +42,28 @@ var (
 	goLicense string
 	//go:embed static/go-PATENTS
 	goPatents string
+	//go:embed static/excalidraw-LICENSE
+	excalidrawLicense string
+	//go:embed static/excalidraw-fonts
+	excalidrawFonts string
+	//go:embed static/radix-ui-LICENSE
+	radixLicense string
 )
+
+// leftOut are packages that Excalidraw asks for and the interface does not hold, nor anything only they ask for: what
+// makes a drawing of a Mermaid text, and what Excalidraw's own project builds or starts with. The build of the interface
+// fails when it holds a package the notices do not name (web/vite.config.ts), so one that is not left out is noticed.
+var leftOut = map[string]bool{"@excalidraw/mermaid-to-excalidraw": true, "sass": true, "cross-env": true, "pwacompat": true}
+
+// withoutTheirs are the texts of packages that say their licence but come without it, by the start of their names. Each
+// is the one in the package's repository.
+var withoutTheirs = []struct {
+	name  string
+	texts []text
+}{
+	{"@excalidraw/excalidraw", []text{{"LICENSE", excalidrawLicense}, {"Fonts", excalidrawFonts}}},
+	{"@radix-ui/", []text{{"LICENSE", radixLicense}}},
+}
 
 const certificates = `The container image carries the CA certificates of the Alpine Linux package "ca-certificates"
 (/etc/ssl/certs/ca-certificates.crt), which is Mozilla's list of certificate authorities. The list is under the
@@ -220,6 +242,9 @@ func npmPackages(web string) ([]component, error) {
 		w := queue[0]
 		queue = queue[1:]
 		dir, ok := find(w.from, w.name)
+		if leftOut[w.name] {
+			continue
+		}
 		if !ok {
 			if w.optional {
 				continue
@@ -235,6 +260,11 @@ func npmPackages(web string) ([]component, error) {
 			return nil, err
 		}
 		texts, err := licenceFiles(dir)
+		for _, w := range withoutTheirs {
+			if err != nil && strings.HasPrefix(m.Name, w.name) {
+				texts, err = w.texts, nil
+			}
+		}
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", m.Name, err)
 		}

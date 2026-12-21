@@ -43,16 +43,14 @@ func (s *Server) drawingsEditor() editor {
 	}
 }
 
-// drawingsPolicy is the Content-Security-Policy of the drawing page: the members' (memberPolicy), but nothing is allowed
-// that is not named, and these are more than the Drive's own files:
+// drawingsPolicy is the Content-Security-Policy of the drawing page: nothing but the Drive's own files, and
 //
 //   - images from data: and blob: addresses. The images of a drawing are in it, and are shown from there;
-//   - WebAssembly (not eval, nor any script in the page): exporting to SVG puts the letters it needs of each font into
-//     the file, which Excalidraw does with HarfBuzz;
 //   - the WebSocket by its address, because not every browser takes 'self' for it.
 //
-// Nothing may be framed: a page of another site in a drawing is shown as its address. And no other host is ever
-// reached, whatever is in a drawing: an address in one tells nobody who looks at it.
+// Nothing may be framed: a page of another site in a drawing is shown as its address. Excalidraw needs no more: what of
+// it would, WebAssembly and code made as it runs, is left out of the interface (web/vite-excalidraw.ts). And no other
+// host is ever reached, whatever is in a drawing: an address in one tells nobody who looks at it.
 func (s *Server) drawingsPolicy() string {
 	socket := ""
 	if s.address != nil {
@@ -60,7 +58,7 @@ func (s *Server) drawingsPolicy() string {
 			socket = " ws" + o[4:]
 		}
 	}
-	return "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; " +
+	return "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; " +
 		"img-src 'self' data: blob:; connect-src 'self'" + socket + "; worker-src 'none'; frame-src 'none'; " +
 		"base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'"
 }

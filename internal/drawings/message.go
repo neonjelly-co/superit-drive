@@ -167,8 +167,8 @@ func readMessage(b []byte) (*fromBrowser, error) {
 // writes to its file, each with the values taken from a browser (as JSON).
 var settingsShared = map[string]*regexp.Regexp{
 	"viewBackgroundColor": regexp.MustCompile(`^"[#a-zA-Z0-9(),.% ]{0,64}"$`),
-	"gridSize":            regexp.MustCompile(`^(null|[0-9]{1,4})$`),
-	"gridStep":            regexp.MustCompile(`^[0-9]{1,4}$`),
+	"gridSize":            regexp.MustCompile(`^(null|[1-9][0-9]{0,3})$`),
+	"gridStep":            regexp.MustCompile(`^[1-9][0-9]{0,3}$`),
 	"gridModeEnabled":     regexp.MustCompile(`^(true|false)$`),
 }
 
