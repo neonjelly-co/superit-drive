@@ -198,6 +198,9 @@ func (s *Socket) Heard(t *testing.T, start string) string {
 	return found
 }
 
+// Close ends it, as closing the page does.
+func (s *Socket) Close() { s.conn.Close() }
+
 // Over says whether the other side ended it.
 func (s *Socket) Over() bool {
 	s.mu.Lock()
