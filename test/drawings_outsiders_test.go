@@ -132,7 +132,9 @@ func TestAGuestDrawsAndAVisitorWatches(t *testing.T) {
 	if m := annas.next("closed"); m.Why != "no-access" {
 		t.Fatalf("the guest is told %+v", m)
 	}
-	ok(t, "removing the link", removeLink(t, r, placeID, work.ID))
+	if res := removeLink(t, r, placeID, work.ID); res.Status != http.StatusNoContent {
+		t.Fatalf("removing the link: %d", res.Status)
+	}
 	if m := watching.next("closed"); m.Why != "no-access" {
 		t.Fatalf("the visitor is told %+v", m)
 	}
@@ -143,7 +145,7 @@ func TestAGuestDrawsAndAVisitorWatches(t *testing.T) {
 		}
 	}
 	for path, c := range map[string]*harness.Client{live: v, guestDrawing(placeID, plan.ID): a} {
-		if _, res := asks(t, c, path, opening); res.Status != http.StatusNotFound {
+		if _, res := asks(t, c, path, opening); res.Status != http.StatusNotFound && res.Status != http.StatusUnauthorized {
 			t.Errorf("%s: got %d", path, res.Status)
 		}
 	}

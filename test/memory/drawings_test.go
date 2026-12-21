@@ -26,9 +26,9 @@ import (
 	"github.com/neonjelly-co/superit-drive/internal/drawings"
 )
 
-// Drawings and transfers at their most, together, in the same 64 MiB container: as many drawings open as the Drive
-// takes (drawings.DefaultLimits), with as much in them as it takes and as many people, while 40 downloads and 10
-// uploads of 256 MiB run. Everybody points around, a third of them change a shape several times a second, one in eight
+// Everything at its most, together, in the same 64 MiB container: as many drawings open as the Drive takes
+// (drawings.DefaultLimits), with as much in them as it takes and as many people, and as many outsiders in Superit
+// Office as may be (office_test.go), while 40 downloads and 10 uploads of 256 MiB run. Everybody points around, a third of them change a shape several times a second, one in eight
 // is on a slow line, and images are put in. The Drive must not be killed, nobody may be cut off, every file moved
 // arrives whole, and every drawing is saved with everyone's last change in it.
 //
@@ -43,7 +43,7 @@ const (
 	shapeSize   = 2000      // of the shapes that are changed, about a freehand line
 )
 
-func TestDrawingsAndTransfersStayWithin64MiB(t *testing.T) {
+func TestDrawingsOfficeAndTransfersStayWithin64MiB(t *testing.T) {
 	lim := drawings.DefaultLimits
 	limit := cmp.Or(os.Getenv("DRIVE_TEST_MEMORY"), limit)
 	root := repoRoot(t)
@@ -62,12 +62,13 @@ func TestDrawingsAndTransfersStayWithin64MiB(t *testing.T) {
 	}
 	_ = os.Chmod(members, 0o755)
 	secret := randomHex(32)
-	driveID := run(t, "docker", "run", "-d", "--label", "superit-drive-test=1", "--network", network,
+	office := standInOffice(t)
+	driveID := run(t, "docker", append(append([]string{"run", "-d"}, office...), "--label", "superit-drive-test=1", "--network", network,
 		"--memory="+limit, "--memory-swap="+limit, "-p", "127.0.0.1::8080", "-v", members+":/members:ro",
 		"-e", "DRIVE_STORAGE_URL=http://storage", "-e", "DRIVE_STORAGE_USER="+storageUser,
 		"-e", "DRIVE_STORAGE_PASSWORD="+storagePass, "-e", "DRIVE_STORAGE_FOLDER="+storageFolder,
 		"-e", "DRIVE_ADDRESS="+driveAddress, "-e", "DRIVE_PROJECT_NAME=Drawings test",
-		"-e", "DRIVE_HEADER_SECRET="+secret, "-e", "DRIVE_MEMBERS_FILE=/members/members.json", "-e", "GOMEMLIMIT", driveImage)
+		"-e", "DRIVE_HEADER_SECRET="+secret, "-e", "DRIVE_MEMBERS_FILE=/members/members.json", "-e", "GOMEMLIMIT", driveImage)...)
 	t.Cleanup(func() {
 		if t.Failed() {
 			logs, _ := exec.Command("docker", "logs", "--tail", "60", driveID).CombinedOutput()
@@ -130,6 +131,11 @@ func TestDrawingsAndTransfersStayWithin64MiB(t *testing.T) {
 	time.Sleep(15 * time.Second)
 	alone := sampler.mark()
 
+	// Then outsiders in Superit Office, as many as may be.
+	pages := drive.opensOffice(t, place, folder)
+	time.Sleep(15 * time.Second)
+	withOffice := sampler.mark()
+
 	// And the transfers.
 	began = time.Now()
 	errs := make(chan error, downloads+uploads)
@@ -174,6 +180,13 @@ func TestDrawingsAndTransfersStayWithin64MiB(t *testing.T) {
 	for _, err := range failed {
 		t.Error(err)
 	}
+	var passed int64
+	for i, p := range pages {
+		if err := p.closes(); err != nil {
+			t.Errorf("page %d of Superit Office: %v", i, err)
+		}
+		passed += p.got.Load()
+	}
 
 	var changes, heard, slowest int64
 	for _, d := range crowd {
@@ -207,6 +220,7 @@ func TestDrawingsAndTransfersStayWithin64MiB(t *testing.T) {
 	t.Logf("peak (cgroup memory.peak, the whole run; the limit is %s): %s", limit, mib(peak))
 	t.Logf("highest while everyone opened:        %s", opening)
 	t.Logf("highest with the drawings alone:      %s", alone)
+	t.Logf("highest with Superit Office too:      %s; %s passed on to %d pages in all", withOffice, mib(passed), len(pages))
 	t.Logf("highest with the transfers too:       %s", together)
 	t.Logf("memory.events: %s", strings.Join(strings.Fields(cg["memory.events"]), " "))
 }
