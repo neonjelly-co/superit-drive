@@ -143,7 +143,7 @@ func (w *editorWorld) editor() editor {
 		limits: sessions.Limits{Guest: 2, Link: 3, Outsiders: 4},
 		routes: []route{
 			{pattern: "GET /api/places/{place}/items/{item}/sketch", action: access.Download, place: "place", item: "item", policy: sketchPolicy, serve: page},
-			{pattern: "GET " + GuestPrefix + "/api/places/{place}/items/{item}/sketch", action: access.OpenAsGuest, guest: true, place: "place", item: "item", policy: sketchPolicy, long: true, serve: page},
+			{pattern: "GET " + GuestPrefix + "/api/places/{place}/items/{item}/sketch", action: access.OpenAsGuest, guest: true, place: "place", item: "item", policy: sketchPolicy, serve: page},
 			{pattern: "GET " + PublicPrefix + "{token}/items/{item}/sketch", action: access.OpenThroughLink, link: "token", item: "item", policy: sketchPolicy, long: true, serve: page},
 		},
 	}

@@ -113,6 +113,10 @@ func (s *Server) editorList(w http.ResponseWriter, _ *http.Request, c call) {
 // It refuses with sessions.ErrGuestFull, ErrLinkFull or ErrFull when too many are open, and with sessions.ErrNoAccess
 // when the access that guard saw is gone already.
 //
+// c is what guard gave the route, whose action is the one for opening the file: access.Download for a member,
+// access.OpenAsGuest or access.OpenThroughLink. A route whose address does not name the file (a proxied editor's, say)
+// makes c itself, with the person, the action, the place and the item it has decided on.
+//
 // The session is about the file where it is now: renamed or moved within its place it goes on, and in another place, as
 // in the trash, it ends. A guest's also ends when they sign out.
 func (s *Server) enterSession(r *http.Request, c call, name string, lost func(now sessions.May)) (*sessions.Entry, error) {

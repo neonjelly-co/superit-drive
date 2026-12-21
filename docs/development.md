@@ -19,8 +19,9 @@ test itself (`internal/mail/mailtest`). The stand-in storage also has folders th
 refuse or ignore one thing each, such as `MOVE` or `Range`, for the storage check's tests (`test/webdav/storage.conf`).
 Next to the code are unit tests where a rule needs a table: the access rules in `internal/access`, settings, the
 member list, the names that may become paths, the index's ids, and a check that every route goes through the
-authorisation function. The interface's one test (`web/src/i18n/catalogue.test.ts`, `bun test` in `web/`) checks its
-words in both languages (see [Languages](using-the-drive.md#languages)); otherwise check the interface in a browser, at phone width too.
+authorisation function. The interface has two (`bun test` in `web/`): `src/i18n/catalogue.test.ts` checks its words in
+both languages (see [Languages](using-the-drive.md#languages)), and `src/editors.test.ts` that an editor in the list is
+everywhere it should be; otherwise check the interface in a browser, at phone width too.
 
 **The memory test** (`test/memory`, build tag `memory`, `make test-memory`) builds the image from the Dockerfile and
 runs it with `--memory=64m --memory-swap=64m` against the stand-in storage. It uploads a 256 MiB file with a part cut
@@ -110,7 +111,10 @@ internal/server/       HTTP: routes.go lists every route; server.go's guard runs
                        sendin.go an upload-only link's page and the files sent through it,
                        invitations.go inviting guests, guests.go the guests' sign-in, pages and codes,
                        oversight.go sharing outside the project switched off and what a project admin oversees,
-                       held.go the held My files of people who left, handed over or deleted
+                       held.go the held My files of people who left, handed over or deleted, editors.go the list of
+                       editors and what is open in them, office.go Superit Office
+internal/sessions/     the files open in an editor over a connection that stays: outsiders' limits, and ending each when
+                       the access behind it does
 internal/drive/        the Drive's operations, joining the index and the storage: files, folders, the trash,
                        shared folders, the access given on them, sendin.go files sent through an upload-only link
                        within its limit; reread.go and walk.go keep the index in step with
@@ -129,13 +133,45 @@ internal/storage/      the WebDAV client
 internal/storagecheck/ `superit-drive check-storage`: can a WebDAV server hold the Drive's files?
 web/                   the interface (Vite, React, Tailwind with the Pilot light tokens): the members' page
                        (index.html) and the guests' (guest.html); built into web/dist; src/i18n holds its words in
-                       each language
+                       each language, src/editors.ts its side of the list of editors
 test/                  tests through HTTP; harness/ runs the Drive; webdav/ is the stand-in storage; memory/ is the
                        64 MiB test
 dev/                   settings and a member list for running locally; notices/ writes THIRD-PARTY-NOTICES.txt
 examples/compose/      the worked example: the Drive behind Caddy and Authelia
 .github/workflows/     release.yml publishes a version's image when it is tagged
 ```
+
+## Editors
+
+An editor opens a kind of file in the browser to work on it. Superit Office is one. Each is one entry on both sides, and
+everything else reads the two lists:
+
+- **The Drive** (`internal/server/editors.go`): an `editor` in `Server.editors` has its name, the last part of its page's
+  address, the extensions it opens now (none while it is not available, which says nothing about the others), whether
+  outsiders may use it, their limits, and its routes, each with the `Content-Security-Policy` its page needs
+  (`route.policy`). Its routes for guests and visitors are there only while it takes outsiders and
+  `DRIVE_OUTSIDE_EDITORS` is on. A link's page offers Open for its files as a plain link, to
+  `/s/{token}/items/{item}/<page>`.
+- **The interface** (`web/src/editors.ts`): an `Editor` in `editors` has the same name and page, the kinds of new file it
+  makes, and the component that is its page. It is offered where `GET /api/editors` (a guest's:
+  `GET /s/guest/api/editors`) says it is available. A member's page is at `/<page>?place=…&item=…`, a guest's at
+  `/s/guest/<page>?place=…&item=…`.
+
+Opening through a link is `access.OpenThroughLink`, and only ever reads. A guest's is `access.OpenAsGuest`, and changing
+the file's contents `access.EditAsGuest`.
+
+**A file open over a connection that stays** (a WebSocket) is registered with `Server.enterSession`, for a member too. It
+counts towards the editor's limits for outsiders (for each guest, each link, and all of them together; never a member's)
+until its `Leave`. When the person may do less than before, the session is told what is left: `View` when they may still
+read the file, `Nothing` when it must end. The register is not told how access ended. The index counts every change to who
+may reach what (`access_changes`), and every write tells the register to look at that count; then, as for a new member
+list, a guest signing out and an end date that comes, each session's access is decided again, as any request's is. It is
+also decided again once a minute, for what nothing tells of, such as a file gone from the storage. A session is about the
+file in its place: renamed or moved there it goes on, and moved to another place it ends. The person may do more than
+before only in a new session.
+
+The route that opens such a connection has `long: true` when it is a guest's or a visitor's, so that it holds no turn
+while it is open. A request for a WebSocket must carry the Drive's own `Origin`, as a change must.
 
 ## Dependencies and their licences
 

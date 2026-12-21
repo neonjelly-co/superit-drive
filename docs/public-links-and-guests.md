@@ -380,6 +380,7 @@ POST   /s/guest/api/sign-in             {"address", "code"}   the link's code: 2
                                         used, or more than 30 minutes old
 POST   /s/guest/api/sign-out                          204
 GET    /s/guest/api/me                                {"address", "project"}; 401 {"signIn": true} when not signed in
+GET    /s/guest/api/editors                           {"editors": [{"name", "extensions"}]}: those open to guests
 GET    /s/guest/api/shared-with-me                    {"items": [{…, "can", "place", "role", "sharedBy", "until"}]}
 GET    /s/guest/api/places/{place}/items/{item}       {"item", "path", "role"}: a file or folder given to them, or inside
 GET    /s/guest/api/places/{place}/items/{item}/items[?wait]     a folder's list, as a member's, without seenBy or addedBy

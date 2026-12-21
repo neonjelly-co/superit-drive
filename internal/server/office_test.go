@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/neonjelly-co/superit-drive/internal/drive"
@@ -73,10 +74,28 @@ func TestOfficeEditing(t *testing.T) {
 	}
 	s := New(Config{
 		Address: address, HeaderSecret: secret, Members: held, Drive: d,
-		Log:    slog.New(slog.DiscardHandler),
-		Office: &OfficeConfig{Public: public, WOPI: wopi, Discovery: fixedDiscovery{disc}},
+		Log:       slog.New(slog.DiscardHandler),
+		Interface: fstest.MapFS{"index.html": {Data: []byte("the interface")}},
+		Office:    &OfficeConfig{Public: public, WOPI: wopi, Discovery: fixedDiscovery{disc}},
 	})
 	main, wopiH := s.Handler(), s.WOPIHandler()
+
+	// The editor page alone may frame Collabora and post to it.
+	for path, want := range map[string]string{
+		"/edit?place=1&item=1": "default-src 'self'; base-uri 'none'; form-action 'self' https://office.example.com; " +
+			"frame-src https://office.example.com; frame-ancestors 'none'; object-src 'none'",
+		"/": memberPolicy, "/api/office": memberPolicy, "/editor": memberPolicy,
+	} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set(SecretHeader, secret)
+		req.Header.Set(UserIDHeader, "u-dora")
+		req.Header.Set(RoleHeader, "member")
+		rec := httptest.NewRecorder()
+		main.ServeHTTP(rec, req)
+		if got := rec.Header().Get("Content-Security-Policy"); got != want {
+			t.Errorf("the policy of %s is %q, want %q", path, got, want)
+		}
+	}
 
 	viewer := openOffice(t, main, "u-dora", p.ID, report.ID)
 	if viewer.CanWrite {
