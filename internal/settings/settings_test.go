@@ -25,12 +25,15 @@ func TestReadsEverySetting(t *testing.T) {
 	env := complete()
 	env["DRIVE_CAPACITY"] = "1TB"
 	env["DRIVE_STORAGE_FOLDER"] = "/drive"
+	env["DRIVE_OUTSIDE_EDITORS"] = "off"
+	env["DRIVE_DRAWINGS"] = "off"
 	s, err := FromEnv(func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
 	}
 	if s.Storage.URL.Host != "u1.your-storagebox.de" || s.Storage.Folder != "/drive" || s.Capacity != 1e12 ||
-		s.Address.Host != "files.example.com" || s.ProjectName != "Kovács Accounting" || s.Listen != ":8080" {
+		s.Address.Host != "files.example.com" || s.ProjectName != "Kovács Accounting" || s.Listen != ":8080" ||
+		s.OutsideEditors || s.Drawings {
 		t.Fatalf("unexpected settings: %+v", s)
 	}
 }
@@ -41,7 +44,7 @@ func TestDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.Storage.Folder != "/" || s.Capacity != 0 || s.Listen != ":8080" {
+	if s.Storage.Folder != "/" || s.Capacity != 0 || s.Listen != ":8080" || !s.OutsideEditors || !s.Drawings {
 		t.Fatalf("unexpected defaults: %+v", s)
 	}
 }
@@ -60,11 +63,13 @@ func TestNamesEveryMissingSetting(t *testing.T) {
 
 func TestRefusesBadValues(t *testing.T) {
 	cases := map[string]string{
-		"DRIVE_HEADER_SECRET":  "short",
-		"DRIVE_ADDRESS":        "https://example.com/drive",
-		"DRIVE_STORAGE_URL":    "ftp://example.com",
-		"DRIVE_CAPACITY":       "lots",
-		"DRIVE_STORAGE_FOLDER": "/drive/../other",
+		"DRIVE_HEADER_SECRET":   "short",
+		"DRIVE_ADDRESS":         "https://example.com/drive",
+		"DRIVE_STORAGE_URL":     "ftp://example.com",
+		"DRIVE_CAPACITY":        "lots",
+		"DRIVE_STORAGE_FOLDER":  "/drive/../other",
+		"DRIVE_OUTSIDE_EDITORS": "yes",
+		"DRIVE_DRAWINGS":        "0",
 	}
 	for name, bad := range cases {
 		env := complete()

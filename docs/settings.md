@@ -21,6 +21,8 @@ a test keeps the two equal.)
 | `DRIVE_OFFICE_DISCOVERY_URL` | no | Where the Drive reads the editor's discovery document, such as `http://superit-office:9980/hosting/discovery`. The Drive reaches it, not the browser. |
 | `DRIVE_WOPI_LISTEN` | no | Address the Drive's office listener binds, such as `:8081`. Only the editor reaches it, on a private network; it is never opened through the reverse proxy. |
 | `DRIVE_WOPI_ADDRESS` | no | Address the editor uses to reach that listener, such as `http://superit-drive:8081`. It is written into every file the editor opens. |
+| `DRIVE_OUTSIDE_EDITORS` | no, `on` | Whether guests, and people with a public link, may open files in the Drive's editors: `on` or `off`. It changes nothing for members. No editor takes guests or public links yet, so for now it has no effect. |
+| `DRIVE_DRAWINGS` | no, `on` | Whether the Drive offers Drawings: `on` or `off`. The Drive has no Drawings yet, so for now it has no effect. |
 | `DRIVE_SMTP_HOST` | no | Mail server the Drive sends its own mail through (see [Mail](operations.md#mail)), such as `smtp.example.com`. Empty: the Drive sends no mail; sharing with members and public links work without it, and inviting guests is unavailable. |
 | `DRIVE_SMTP_PORT` | no, `587` | Port of the mail server. |
 | `DRIVE_SMTP_TLS` | no | How the connection to the mail server is encrypted: `starttls`, `implicit` (TLS from the first byte) or `none`. Empty: `implicit` on port 465, `starttls` on any other. `none` only without a login. |

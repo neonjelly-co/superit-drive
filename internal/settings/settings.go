@@ -42,6 +42,10 @@ type Settings struct {
 	Rollback *Rollback
 	// Office is the online editor, or nil when the Drive offers no editing in the browser.
 	Office *Office
+	// OutsideEditors says whether guests, and people with a public link, may open files in the Drive's editors.
+	OutsideEditors bool
+	// Drawings says whether the Drive offers Drawings.
+	Drawings bool
 }
 
 // Office is an online editor the Drive hands files to, so a member can edit a document in the browser. All four
@@ -138,6 +142,8 @@ var Variables = []Variable{
 	{Name: "DRIVE_OFFICE_DISCOVERY_URL", Meaning: "Where the Drive reads the editor's discovery document, such as http://superit-office:9980/hosting/discovery. Set with DRIVE_OFFICE_URL."},
 	{Name: "DRIVE_WOPI_LISTEN", Meaning: "Address the Drive's office listener binds, such as :8081. Only the editor reaches it; it is never published through the reverse proxy. Set with DRIVE_OFFICE_URL."},
 	{Name: "DRIVE_WOPI_ADDRESS", Meaning: "Address the editor uses to reach that listener, such as http://superit-drive:8081. Set with DRIVE_OFFICE_URL."},
+	{Name: "DRIVE_OUTSIDE_EDITORS", Default: "on", Meaning: "Whether guests, and people with a public link, may open files in the Drive's editors: on or off."},
+	{Name: "DRIVE_DRAWINGS", Default: "on", Meaning: "Whether the Drive offers Drawings: on or off."},
 	{Name: "DRIVE_SMTP_HOST", Meaning: "Mail server the Drive sends its mail through (\"shared with you\"), such as smtp.example.com. Empty: the Drive sends no mail, and sharing works without it."},
 	{Name: "DRIVE_SMTP_PORT", Default: "587", Meaning: "Port of the mail server."},
 	{Name: "DRIVE_SMTP_TLS", Meaning: "How the connection to the mail server is encrypted: starttls, implicit (TLS from the first byte) or none. Empty: implicit on port 465, starttls on any other. none only without a login."},
@@ -174,6 +180,9 @@ func FromEnv(getenv func(string) string) (Settings, error) {
 		MembersFile:  r.value("DRIVE_MEMBERS_FILE"),
 		HeaderSecret: r.value("DRIVE_HEADER_SECRET"),
 		Storage:      r.storage(),
+
+		OutsideEditors: r.on("DRIVE_OUTSIDE_EDITORS"),
+		Drawings:       r.on("DRIVE_DRAWINGS"),
 	}
 
 	if raw := r.value("DRIVE_ADDRESS"); raw != "" {
@@ -255,6 +264,18 @@ func (r *reader) value(name string) string {
 		return s
 	}
 	panic("settings: " + name + " is missing from Variables")
+}
+
+// on reads a switch: on or off, and nothing else, so a mistake never passes for either.
+func (r *reader) on(name string) bool {
+	switch r.value(name) {
+	case "on":
+		return true
+	case "off":
+		return false
+	}
+	r.problem(name + " must be on or off")
+	return false
 }
 
 // mail reads the mail settings. With none of them set, the Drive sends no mail; a mail server named without
