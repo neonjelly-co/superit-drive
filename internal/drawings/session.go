@@ -384,6 +384,9 @@ func (s *Session) next() *outgoing {
 	defer s.mu.Unlock()
 	switch {
 	case s.over != "":
+		if s.person.Visitor {
+			return closed(s.over, nil)
+		}
 		return closed(s.over, r.beside)
 	case r.d == nil:
 		return closed(Restarting, nil)

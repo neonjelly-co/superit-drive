@@ -82,8 +82,18 @@ type room struct {
 	closing bool
 	// joins counts everyone who ever joined, and persons gives each person a number of the room's own.
 	joins   int64
+	who     int64
 	persons map[string]int64
+	// outsiders is how many of the places are guests' and visitors'. While there are any, and until what they drew is
+	// saved, the room counts as theirs (outside); if their share has no room for it, for the reason in shut, they are
+	// not let in.
+	outsiders int
+	outside   bool
+	shut      Reason
 }
+
+// maxPersons is how many people a room knows, those who left included, before it forgets who left.
+const maxPersons = 1000
 
 // written is what a save wrote.
 type written struct {
@@ -110,14 +120,46 @@ func newRoom(rs *Rooms, key Key, name string) *room {
 func stack() string { return string(debug.Stack()) }
 
 // enter holds a place in the room. It is refused when the room has ended or is over. leave gives it back.
-func (r *room) enter() bool {
+func (r *room) enter(outsider bool) Reason {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.ended || r.over != "" || r.closing || r.beside != nil {
-		return false
+		return Restarting // it is ending at this moment: they come again
+	}
+	if outsider {
+		if why := r.count(); why != "" {
+			return why
+		}
+		r.outsiders++
 	}
 	r.places++
-	return true
+	return ""
+}
+
+// count counts the room as the outsiders', or says why it cannot be. Call it with mu held.
+func (r *room) count() Reason {
+	if r.outside {
+		return ""
+	}
+	why := r.rooms.countOutside(r.takes())
+	r.outside, r.shut = why == "", why
+	return why
+}
+
+// uncount takes the room out of the outsiders' share. Call it with mu held.
+func (r *room) uncount() {
+	if r.outside {
+		r.rooms.uncountOutside(r.takes())
+		r.outside = false
+	}
+}
+
+// takes is the memory and the disk that the room has. Call it with mu held.
+func (r *room) takes() (memory, disk int64) {
+	if r.d == nil {
+		return 0, 0
+	}
+	return r.d.memory, r.d.disk
 }
 
 // leave gives back the place s had.
@@ -128,6 +170,11 @@ func (r *room) leave(s *Session) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.places--
+	if s.person.Outsider {
+		if r.outsiders--; r.outsiders == 0 && r.version == r.saved {
+			r.uncount()
+		}
+	}
 	if _, joined := r.members[s]; joined {
 		delete(r.members, s)
 		r.tellPeople()
@@ -200,9 +247,10 @@ func (r *room) forget() {
 		delete(rs.open, r.key)
 	}
 	delete(rs.aside, r)
+	r.uncount()
 	if r.d != nil {
 		r.d.remove()
-		rs.take(-r.d.memory, -r.d.disk)
+		rs.take(-r.d.memory, -r.d.disk, false, false)
 		r.d = nil
 	}
 }
@@ -212,14 +260,12 @@ func (r *room) load(person Person) {
 	ctx, cancel := context.WithTimeout(r.rooms.ctx, loadMost)
 	defer cancel()
 	d, changed, held, err := r.read(ctx, person)
-	if err == nil && !r.rooms.take(d.memory, d.disk) {
-		d.remove()
-		err = ErrBusy
+	if err == nil {
+		if err = r.holds(d, changed, held); err != nil {
+			d.remove()
+		}
 	}
 	if err == nil {
-		r.mu.Lock()
-		r.d, r.changed, r.held = d, changed, held
-		r.mu.Unlock()
 		if r.line, err = r.rooms.lines.of(r.key, held.sum); err != nil {
 			r.noLine(err)
 		}
@@ -245,6 +291,34 @@ func (r *room) load(person Person) {
 		r.rooms.log.Error("a drawing could not be opened", "place", r.key.Place, "item", r.key.Item, "error", err)
 	}
 	r.end(why)
+}
+
+// holds has the room hold the drawing it has read, if there is room for it: for outsiders, in their share. When only
+// that has none, and there are members in the room too, it is theirs alone.
+func (r *room) holds(d *drawing, changed time.Time, held written) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.outside {
+		r.uncount()
+		if why := r.rooms.countOutside(d.memory, d.disk); why == "" {
+			r.outside = true
+		} else if r.shut = why; r.places == r.outsiders {
+			if why == Large {
+				return ErrTooLarge
+			}
+			return ErrBusy
+		}
+	}
+	// It is in the outsiders' share already, if it is to be.
+	if !r.rooms.take(d.memory, d.disk, false, false) {
+		if r.outside {
+			r.rooms.uncountOutside(d.memory, d.disk)
+			r.outside = false
+		}
+		return ErrBusy
+	}
+	r.d, r.changed, r.held = d, changed, held
+	return nil
 }
 
 // noLine notes that the drawing's line could not be written. The drawing goes on: at worst somebody who was away when it
@@ -419,6 +493,9 @@ func (r *room) wrote(at saving, changed time.Time, wrote *written, err error) {
 		r.changed, r.held, r.saved, r.kept = changed, *wrote, at.version, at.began
 		r.forgetDeleted(time.Now().Add(-deletedFor))
 		r.again, r.tries, r.why, r.unsure = time.Time{}, 0, "", nil
+		if r.outsiders == 0 && r.version == r.saved {
+			r.uncount()
+		}
 		return
 	}
 	r.why = whySaving(err)
@@ -721,6 +798,8 @@ func (r *room) join(s *Session) Reason {
 		return r.over
 	case r.closing || r.d == nil || r.beside != nil:
 		return Restarting
+	case s.person.Outsider && !r.outside:
+		return r.shut
 	}
 	if s.person.File != r.name {
 		r.looked = time.Time{} // it was renamed, before they opened it or since
@@ -730,7 +809,14 @@ func (r *room) join(s *Session) Reason {
 	r.joins++
 	s.number = r.joins
 	if s.who = r.persons[s.person.ID]; s.who == 0 {
-		s.who = int64(len(r.persons)) + 1
+		if len(r.persons) >= maxPersons { // a visitor is somebody new each time they open it
+			clear(r.persons)
+			for s := range r.members {
+				r.persons[s.person.ID] = s.who
+			}
+		}
+		r.who++
+		s.who = r.who
 		r.persons[s.person.ID] = s.who
 	}
 	s.joined()
@@ -808,7 +894,7 @@ func (r *room) change(from *Session, m *fromBrowser) {
 			spared = true
 			r.forgetDeleted(time.Now())
 		}
-		if full(old, more) || !r.rooms.take(more, 0) {
+		if full(old, more) || !r.rooms.take(more, 0, r.outside, from.person.Outsider) {
 			refused = append(refused, refusal{e.id, whyFull})
 			continue
 		}
@@ -830,7 +916,7 @@ func (r *room) change(from *Session, m *fromBrowser) {
 	}
 	settled, more := r.d.settle(moved)
 	r.d.memory += more
-	r.rooms.count(more)
+	r.rooms.count(more, r.outside)
 	for _, e := range settled {
 		from.behind(e.id)
 	}
@@ -878,7 +964,7 @@ func (r *room) forgetDeleted(before time.Time) {
 		if told {
 			delete(r.d.elements, id)
 			r.d.memory -= e.size()
-			r.rooms.count(-e.size())
+			r.rooms.count(-e.size(), r.outside)
 		}
 	}
 }
@@ -893,7 +979,7 @@ func (r *room) forgetImages() {
 	for id, img := range r.d.images {
 		if !used[id] {
 			r.d.drop(img)
-			r.rooms.take(0, -img.size)
+			r.rooms.take(0, -img.size, r.outside, false)
 		}
 	}
 }
@@ -960,7 +1046,7 @@ func (r *room) addImage(from *Session, img *image) (why string) {
 		r.forgetDeleted(time.Now())
 		r.forgetImages()
 	}
-	if r.d.disk+img.size > r.rooms.lim.File || !r.rooms.take(0, img.size) {
+	if r.d.disk+img.size > r.rooms.lim.File || !r.rooms.take(0, img.size, r.outside, from.person.Outsider) {
 		img.remove()
 		return whyFull
 	}

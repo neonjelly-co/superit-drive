@@ -50,11 +50,22 @@ type Limits struct {
 	// and AllDisk are what all of them may take together.
 	Rooms, People      int
 	AllMemory, AllDisk int64
+	// Outsiders is what drawings may take that a guest or a visitor has open. The rest is for members alone, so that
+	// however many outsiders come, and whatever they open, a member can open a drawing.
+	Outsiders Share
+}
+
+// Share is a part of what all drawings may take together. How many windows outsiders have is for whoever lets them in
+// to count (sessions.Limits).
+type Share struct {
+	Rooms        int
+	Memory, Disk int64
 }
 
 // DefaultLimits are the Drive's.
 var DefaultLimits = Limits{File: 64 << 20, Memory: 6 << 20, Elements: 20_000, Message: 1 << 20, Image: 8 << 20,
-	Rooms: 16, People: 50, AllMemory: 8 << 20, AllDisk: 512 << 20}
+	Rooms: 16, People: 50, AllMemory: 8 << 20, AllDisk: 512 << 20,
+	Outsiders: Share{Rooms: 8, Memory: 4 << 20, Disk: 256 << 20}}
 
 // Timing is when a room saves.
 type Timing struct {
@@ -92,6 +103,9 @@ type Person struct {
 	File string
 	// ID is who they are, the same in each of their windows. Nobody is told.
 	ID string
+	// Outsider is true for a guest or a visitor, whose drawings have to fit in Limits.Outsiders. Visitor is true for
+	// whoever came with a public link: they are told nothing of any other file.
+	Outsider, Visitor bool
 	// Name is what the others in the drawing are told they are called, in the language of whoever is told; Lang is
 	// their own language, in which they are told the others'.
 	Name func(text.Lang) string
@@ -136,6 +150,8 @@ type Rooms struct {
 	// memory and disk are what the open drawings take together, under a lock of their own (after a room's).
 	taken        sync.Mutex
 	memory, disk int64
+	// outside is what those of them take that count as the outsiders' (room.outside).
+	outside Share
 	// running counts the rooms' goroutines.
 	running sync.WaitGroup
 	// ctx ends when the time to save in has run out.
@@ -202,18 +218,23 @@ func (rs *Rooms) enter(key Key, person Person) (*room, Reason) {
 	if rs.people >= rs.lim.People {
 		return nil, Busy
 	}
-	r := rs.open[key]
-	if r != nil && r.enter() {
-		rs.people++
-		return r, ""
-	}
-	if r != nil {
-		return nil, Restarting // it is ending at this moment: they come again
+	if r := rs.open[key]; r != nil {
+		why := r.enter(person.Outsider)
+		if why == "" {
+			rs.people++
+		}
+		return r, why
 	}
 	if len(rs.open) >= rs.lim.Rooms {
 		return nil, Busy
 	}
-	r = newRoom(rs, key, person.File)
+	r := newRoom(rs, key, person.File)
+	if person.Outsider {
+		if why := r.count(); why != "" {
+			return nil, why
+		}
+		r.outsiders++
+	}
 	rs.open[key] = r
 	rs.people++
 	rs.running.Add(1)
@@ -231,23 +252,60 @@ func (rs *Rooms) putAside(r *room) {
 	rs.aside[r] = struct{}{}
 }
 
-// take counts what a room takes more (or less), and says no when all rooms together would take too much.
-func (rs *Rooms) take(memory, disk int64) bool {
+// take counts what a room takes more (or less), and says no when all rooms together would take too much. outside is
+// true when the room counts as the outsiders', and theirs when an outsider asks: their share is a limit for them only,
+// so a member draws on beside them as long as there is room at all.
+func (rs *Rooms) take(memory, disk int64, outside, theirs bool) bool {
 	rs.taken.Lock()
 	defer rs.taken.Unlock()
-	if (memory > 0 && rs.memory+memory > rs.lim.AllMemory) || (disk > 0 && rs.disk+disk > rs.lim.AllDisk) {
+	if memory > 0 && rs.memory+memory > rs.lim.AllMemory || disk > 0 && rs.disk+disk > rs.lim.AllDisk ||
+		theirs && (memory > 0 && rs.outside.Memory+memory > rs.lim.Outsiders.Memory || disk > 0 && rs.outside.Disk+disk > rs.lim.Outsiders.Disk) {
 		return false
 	}
-	rs.memory += memory
-	rs.disk += disk
+	rs.add(memory, disk, outside)
 	return true
 }
 
 // count counts memory that a room has taken, or given back, already.
-func (rs *Rooms) count(memory int64) {
+func (rs *Rooms) count(memory int64, outside bool) {
 	rs.taken.Lock()
 	defer rs.taken.Unlock()
+	rs.add(memory, 0, outside)
+}
+
+func (rs *Rooms) add(memory, disk int64, outside bool) {
 	rs.memory += memory
+	rs.disk += disk
+	if outside {
+		rs.outside.Memory += memory
+		rs.outside.Disk += disk
+	}
+}
+
+// countOutside counts a room that takes memory and disk already as the outsiders' too, unless their share has no room for
+// it: then it says whether it ever has.
+func (rs *Rooms) countOutside(memory, disk int64) (why Reason) {
+	rs.taken.Lock()
+	defer rs.taken.Unlock()
+	share := rs.lim.Outsiders
+	switch {
+	case memory > share.Memory || disk > share.Disk:
+		return Large
+	case rs.outside.Rooms >= share.Rooms || rs.outside.Memory+memory > share.Memory || rs.outside.Disk+disk > share.Disk:
+		return Busy
+	}
+	rs.outside.Rooms++
+	rs.outside.Memory += memory
+	rs.outside.Disk += disk
+	return ""
+}
+
+func (rs *Rooms) uncountOutside(memory, disk int64) {
+	rs.taken.Lock()
+	defer rs.taken.Unlock()
+	rs.outside.Rooms--
+	rs.outside.Memory -= memory
+	rs.outside.Disk -= disk
 }
 
 // turn waits until a file may be read or written.

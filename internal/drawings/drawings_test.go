@@ -46,9 +46,11 @@ type disk struct {
 
 func (d *disk) person(name string) Person {
 	return Person{
-		File: "Plan.excalidraw",
-		ID:   name,
-		Name: func(text.Lang) string { return strings.ToUpper(name) },
+		File:     "Plan.excalidraw",
+		ID:       name,
+		Outsider: strings.HasPrefix(name, "guest") || strings.HasPrefix(name, "visitor"),
+		Visitor:  strings.HasPrefix(name, "visitor"),
+		Name:     func(text.Lang) string { return strings.ToUpper(name) },
 		Load: func(context.Context) (io.ReadCloser, time.Time, error) {
 			d.mu.Lock()
 			defer d.mu.Unlock()
@@ -299,11 +301,16 @@ func newWorld(t *testing.T, content string, change func(*Limits)) *world {
 }
 
 func (w *world) open(name string, may sessions.May) *browser {
+	return w.openAt(2, w.disk, name, may)
+}
+
+// openAt opens the drawing item, which is on a disk of its own.
+func (w *world) openAt(item int64, disk *disk, name string, may sessions.May) *browser {
 	b := &browser{t: w.t, in: make(chan frame), out: make(chan frame, 1000), gone: make(chan struct{}), ended: make(chan struct{})}
-	b.session = w.rooms.Session(w.disk.person(name), b)
+	b.session = w.rooms.Session(disk.person(name), b)
 	go func() {
 		defer close(b.ended)
-		b.session.Run(context.Background(), Key{1, 2}, may)
+		b.session.Run(context.Background(), Key{1, item}, may)
 	}()
 	return b
 }
