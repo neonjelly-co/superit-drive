@@ -38,7 +38,9 @@ same. Both take about eight minutes and leave only the images `superit-drive:mem
 and `superit-drive-test-webdav`. A third puts 110,000 files on the storage (11 folders of 10,000), lets the Drive walk
 them all, then, while 16 downloads (half of them read slowly) and four people opening a folder of 10,000 go on over and
 over, has a share make the Drive copy its index into its data folder and onto the storage, and reports the same; it
-takes about three minutes.
+takes about three minutes. A fourth has as many [drawings](drawings.md#limits) open as the Drive takes, with people drawing in
+them, while the 40 downloads and 10 uploads run, and checks that nobody was cut off and every drawing was saved; it takes
+about two minutes.
 
 The harness builds the Drive with the build tag `testclock`, which is the only difference from a released Drive: in
 it, `SUPERIT_DRIVE_TEST_CLOCK_SHIFT` (a Go duration such as `744h`) moves the Drive's clock forward, so a test can

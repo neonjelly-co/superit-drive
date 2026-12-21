@@ -200,7 +200,8 @@ upload-only link too), or one part of a resumable upload. Three rules hold the f
 
 - **At most 32 transfers are in flight, of which outsiders (visitors with a public link, and guests) hold at most 8.**
   Members can always use the other 24, and all 32 while no outsider needs one; when a slot comes back, a member waiting
-  gets it before an outsider. Outsiders wait in a line of their own, at most 64 of them, and at most 64 outsiders' turns
+  gets it before an outsider. While somebody has a [drawing](drawings.md#limits) open there are 8 fewer, 24: the drawings
+  take that memory. Those in flight above that go on, and none begins until they are over. Outsiders wait in a line of their own, at most 64 of them, and at most 64 outsiders' turns
   keep a place in it (an upload's, below); more are told at once that the Drive is busy. A
   download waits its turn in line (holding only its idle connection),
   for up to ten minutes, then gets 503; when its turn comes, it is decided again (below). An upload is answered at once with 503, `{"busy": true}` and `Retry-After`,

@@ -27,7 +27,7 @@ test-short: ## Run only the tests that need no Docker
 	cd web && bun test
 	go test -short ./...
 
-test-memory: ## Run the image in a 64 MiB container under 40 downloads and 10 uploads of 256 MiB at once (slow; needs Docker)
+test-memory: ## Run the image in a 64 MiB container under 40 downloads and 10 uploads of 256 MiB at once, and with drawings open (slow; needs Docker)
 	go test -tags memory -count=1 -v -timeout 30m ./test/memory/
 
 image: ## Build the container image superit-drive:dev

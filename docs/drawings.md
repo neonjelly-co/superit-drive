@@ -37,15 +37,21 @@ Guests, and people with a public link, cannot open drawings in the browser yet: 
 | A file | 64 MiB, images and all |
 | What is drawn in one, without its images | 6 MiB and 20,000 elements |
 | An image | 8 MiB as it is in the file: about 6 MB |
-| Drawings open at once | 32, while what is drawn in all of them is below 12 MiB |
+| Drawings open at once | 16, in 50 windows, while what is drawn in all of them is below 8 MiB |
 | Images of open drawings, on the Drive's disk | 512 MiB |
 
 A drawing that is larger, or a file that is damaged, does not open and says so, and can still be downloaded. What does not
 fit any more into an open drawing is not taken, and its page says so.
 
 What is drawn is held in memory while a drawing is open, and its images are in the data folder (`drawings/`, emptied when
-the Drive starts). In a container of 64 MiB the Drive was seen to use some 20 MiB with a drawing of 60 MB of images open,
-and 47 MiB with 9 MB of elements in two drawings, the most it takes.
+the Drive starts). In a container of 64 MiB the Drive was seen to use some 20 MiB with a drawing of 60 MB of images open.
+`make test-memory` opens as many drawings as it takes, in as many windows and with as much in them. A third of the people
+draw all the time, all of them point around, one in eight is on a slow line, and images are put in. The Drive then used
+33 to 35 MiB. With 40 downloads and 10 uploads of 256 MiB meanwhile it was at the container's 64 MiB, of which 25 to 27
+MiB its own memory, 15 to 28 MiB network buffers and the rest page cache, which the kernel takes back. Nobody was cut off,
+and a change was taken within 0.7 seconds at most. For that, 24 transfers are in flight at once instead of 32 while a drawing
+is open (see [Operations](operations.md#large-transfers-and-the-memory-figure)). Twice as many drawings and windows, with 12
+MiB in them and 32 transfers, needed 73 MiB without the page cache.
 
 ## How it works
 
