@@ -34,6 +34,9 @@ type penMessage struct {
 	May      string           `json:"may"`
 	Name     string           `json:"name"`
 	Why      string           `json:"why"`
+	Line     string           `json:"line"`
+	Copy     string           `json:"copy"`
+	CopyWhy  string           `json:"copyWhy"`
 	State    string           `json:"state"`
 	N        int              `json:"n"`
 	Refused  []any            `json:"refused"`
@@ -468,16 +471,18 @@ func TestADrawingChangedElsewhereIsNotOverwritten(t *testing.T) {
 	theirs := strings.Replace(emptyDrawing, "[]", "["+shape("theirs", "")+"]", 1)
 	d.Storage.Replace(t, rekasTop+"/Plan.excalidraw", []byte(theirs))
 	p.draw("mine", "")
-	if m := p.next("closed"); m.Why != "replaced" {
+	m := p.next("closed")
+	if m.Why != "replaced" || !conflictName.MatchString(m.Copy) {
 		t.Fatalf("told %+v", m)
 	}
 	holds(t, d, rekasTop+"/Plan.excalidraw", "theirs")
+	holds(t, d, rekasTop+"/"+m.Copy, "mine")
 
 	// In the trash it is closed too, and nothing is left where it was.
 	p = draws(t, c, placeID, plan.ID)
 	p.draw("mine", "")
 	ok(t, "deleting", c.Do(t, http.MethodDelete, fmt.Sprintf("/api/places/%d/items/%d", placeID, plan.ID), nil))
-	if m := p.next("closed"); m.Why != "no-access" && m.Why != "gone" {
+	if m := p.next("closed"); m.Why != "gone" {
 		t.Fatalf("told %+v", m)
 	}
 	if _, there := d.Storage.Get(t, rekasTop+"/Plan.excalidraw"); there {

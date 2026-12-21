@@ -467,3 +467,76 @@ test("leaving sends what was drawn in the last moment", async () => {
 	expect(last().changes().length).toBe(1);
 	expect(last().closed).toBe(true);
 });
+
+describe("a drawing that something else replaced", () => {
+	const mine = { line: "one", elements: [el("a", 3), el("b", 2)] };
+	const theirs = { type: "open", may: "change", name: "Plan.excalidraw", line: "two", elements: [el("a", 1), el("z")], images: [], appState: {} };
+
+	test("is over, and nothing of it goes into the one that is there now", async () => {
+		const { c, page, last, sockets, drawn } = await open(mine);
+		last().says({ type: "save", state: "saved" });
+		last().drops();
+		drawn(el("a", 4), el("c"));
+		await soon(20);
+		expect(sockets.length).toBe(2);
+		last().says(theirs);
+		await soon(30);
+		expect(last().got).toEqual([]);
+		expect(sockets.length).toBe(2); // it is not tried again
+		expect(c.status).toMatchObject({ phase: "ended", why: "replaced", canChange: false, unsent: true });
+		expect(c.wouldLose()).toBe(true);
+		// And what the new one does not have was not deleted here: it can be downloaded as it was.
+		expect(page.elements().map((e) => [e.id, e.version, e.isDeleted ?? false])).toEqual([["a", 4, false], ["b", 2, false], ["c", 1, false]]);
+	});
+
+	test("goes on when only rooms have written it", async () => {
+		const { c, last, drawn } = await open(mine);
+		last().drops();
+		drawn(el("c"));
+		await soon(20);
+		last().says({ ...theirs, line: "one", elements: mine.elements });
+		await soon();
+		expect(c.status.phase).toBe("open");
+		expect(last().changes().map((m) => m.elements?.map((e) => e.id))).toEqual([["c"]]);
+	});
+
+	test("tells what its copy is called, and what is not in it", async () => {
+		const { c, last, drawn } = await open(mine);
+		drawn(el("a", 4));
+		await soon();
+		last().takes();
+		last().says({ type: "save", state: "waiting" });
+		last().says({ type: "closed", why: "replaced", copy: "Plan (conflict).excalidraw" });
+		expect(c.status).toMatchObject({ phase: "ended", copy: "Plan (conflict).excalidraw", save: "saved", unsent: false });
+		expect(c.wouldLose()).toBe(false);
+		connection?.dispose();
+
+		const again = await open(mine);
+		again.drawn(el("a", 4));
+		await soon();
+		again.last().says({ type: "closed", why: "replaced", copy: "Plan (conflict).excalidraw" });
+		expect(again.c.status.unsent).toBe(true);
+		expect(again.c.wouldLose()).toBe(true);
+	});
+
+	test("tells that there is no copy", async () => {
+		const { c, last } = await open(mine);
+		last().says({ type: "closed", why: "replaced", copyWhy: "full" });
+		expect(c.status).toMatchObject({ phase: "ended", copyWhy: "full" });
+		expect(c.wouldLose()).toBe(true);
+	});
+
+	test("before it was shown, is opened once more", async () => {
+		const { c, sockets } = await open({ type: "closed", why: "replaced" });
+		await soon(20);
+		expect(sockets.length).toBe(2);
+		sockets[1]?.says(theirs);
+		expect(c.status.phase).toBe("open");
+	});
+
+	test("only renamed, goes on under its name", async () => {
+		const { c, last } = await open(mine);
+		last().says({ type: "name", name: "Plan 2.excalidraw" });
+		expect(c.status).toMatchObject({ phase: "open", name: "Plan 2.excalidraw" });
+	});
+});

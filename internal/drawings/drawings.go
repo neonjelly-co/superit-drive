@@ -23,6 +23,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -63,10 +64,12 @@ type Timing struct {
 	// Retry is how long after a save that failed the next is tried; each further one waits twice as long, up to
 	// RetryMost.
 	Retry, RetryMost time.Duration
+	// Look is how often the file is looked at, for what something else did to it.
+	Look time.Duration
 }
 
 // DefaultTiming is the Drive's.
-var DefaultTiming = Timing{Quiet: 10 * time.Second, Latest: time.Minute, Retry: 5 * time.Second, RetryMost: time.Minute}
+var DefaultTiming = Timing{Quiet: 10 * time.Second, Latest: time.Minute, Retry: 5 * time.Second, RetryMost: time.Minute, Look: time.Minute}
 
 // Errors of a Person's Load and Save that a room acts on. Any other is the storage not answering: it is tried again.
 var (
@@ -98,6 +101,18 @@ type Person struct {
 	// Save replaces the file with body, of size bytes, if it is still the one changed at unchanged, and says when it is
 	// changed now.
 	Save func(ctx context.Context, body io.Reader, size int64, unchanged time.Time) (changed time.Time, err error)
+	// Look says what the file is called now, and what the storage has of it.
+	Look func(ctx context.Context) (Seen, error)
+	// Beside saves body as another file next to the drawing's, whose name says that it is what the room had at the
+	// time given, and returns the name. ErrMayNot: this person may not put a file there.
+	Beside func(ctx context.Context, body io.Reader, size int64, at time.Time) (name string, err error)
+}
+
+// Seen is a drawing's file as it is on the storage.
+type Seen struct {
+	Name    string
+	Changed time.Time
+	Size    int64
 }
 
 // Rooms are the open drawings. Use New.
@@ -110,8 +125,12 @@ type Rooms struct {
 	// connections to the storage that transfers need.
 	busy chan struct{}
 
-	mu     sync.Mutex // before a room's
-	open   map[Key]*room
+	mu   sync.Mutex // before a room's
+	open map[Key]*room
+	// aside are rooms whose drawing was replaced, that nobody is in any more, and that still have to save what they had
+	// beside it.
+	aside  map[*room]struct{}
+	lines  lines
 	people int
 	closed bool
 	// memory and disk are what the open drawings take together, under a lock of their own (after a room's).
@@ -127,9 +146,14 @@ type Rooms struct {
 // atOnce is how many files are read or written at a time.
 const atOnce = 4
 
-// New makes the register of open drawings. Images are kept in dir while their drawing is open; what an earlier Drive
-// left there is removed.
+// New makes the register of open drawings, which keeps what it needs in dir: in images those of the drawings that are
+// open, of which what an earlier Drive left is removed, and in lines what it wrote last (type lines).
 func New(dir string, lim Limits, timing Timing, log *slog.Logger) (*Rooms, error) {
+	lines := lines{filepath.Join(dir, "lines")}
+	if err := lines.tidy(); err != nil {
+		return nil, err
+	}
+	dir = filepath.Join(dir, "images")
 	if err := os.RemoveAll(dir); err != nil {
 		return nil, err
 	}
@@ -137,7 +161,7 @@ func New(dir string, lim Limits, timing Timing, log *slog.Logger) (*Rooms, error
 		return nil, err
 	}
 	ctx, stop := context.WithCancel(context.Background())
-	return &Rooms{dir: dir, lim: lim, timing: timing, log: log, busy: make(chan struct{}, atOnce), open: map[Key]*room{},
+	return &Rooms{dir: dir, lim: lim, timing: timing, log: log, busy: make(chan struct{}, atOnce), open: map[Key]*room{}, aside: map[*room]struct{}{}, lines: lines,
 		ctx: ctx, stop: stop}, nil
 }
 
@@ -147,6 +171,9 @@ func (rs *Rooms) Close(ctx context.Context) {
 	rs.mu.Lock()
 	rs.closed = true
 	for _, r := range rs.open {
+		r.close()
+	}
+	for r := range rs.aside {
 		r.close()
 	}
 	rs.mu.Unlock()
@@ -186,12 +213,22 @@ func (rs *Rooms) enter(key Key, person Person) (*room, Reason) {
 	if len(rs.open) >= rs.lim.Rooms {
 		return nil, Busy
 	}
-	r = newRoom(rs, key)
+	r = newRoom(rs, key, person.File)
 	rs.open[key] = r
 	rs.people++
 	rs.running.Add(1)
 	go r.run(person)
 	return r, ""
+}
+
+// putAside takes a room whose drawing was replaced out of the open ones, so that the drawing can be opened again.
+func (rs *Rooms) putAside(r *room) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	if rs.open[r.key] == r {
+		delete(rs.open, r.key)
+	}
+	rs.aside[r] = struct{}{}
 }
 
 // take counts what a room takes more (or less), and says no when all rooms together would take too much.

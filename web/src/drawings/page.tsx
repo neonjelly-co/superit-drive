@@ -429,9 +429,9 @@ function noteOf(s: Status, shown: boolean): Note | null {
 			case "no-access":
 				return { text: d.noAccess, bad: true, copy: unsaved };
 			case "gone":
-				return { text: d.gone, bad: true, copy: unsaved };
+				return { text: d.gone, bad: true, copy: shown };
 			case "replaced":
-				return { text: d.replaced, bad: true, again: true, copy: shown };
+				return { text: replaced(s, unsaved), bad: unsaved || s.copyWhy !== undefined, again: true, copy: shown };
 			case "damaged":
 				return { text: d.damaged, bad: true, copy: true };
 			case "too-large":
@@ -450,6 +450,14 @@ function noteOf(s: Status, shown: boolean): Note | null {
 	}
 	if (s.phase === "open" && !s.canChange && s.unsent) return { text: d.nowViewer, bad: true, copy: true };
 	return null;
+}
+
+/** The file is another one now: where what was drawn here is, and what of it is nowhere else. */
+function replaced(s: Status, unsaved: boolean): string {
+	const d = t.drawings;
+	if (s.copy) return `${d.replacedCopied(s.copy)}${s.unsent ? ` ${d.replacedLast}` : ""}`;
+	if (s.copyWhy) return `${d.replaced} ${s.copyWhy === "no-access" ? d.replacedNoCopy : s.copyWhy === "full" ? d.replacedFull : d.replacedNotYet}`;
+	return `${d.replaced} ${unsaved ? d.replacedUnsaved : d.replacedNothing}`;
 }
 
 /** Says so when a drawing breaks the page, instead of an empty one. */

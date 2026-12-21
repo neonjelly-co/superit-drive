@@ -15,7 +15,7 @@ import (
 //
 // From the Drive:
 //
-//	{"type": "open", "may": "change" | "view", "name": "Plan.excalidraw", "elements": […], "appState": {…},
+//	{"type": "open", "may": "change" | "view", "name": "Plan.excalidraw", "line": "<name>", "elements": […], "appState": {…},
 //	 "images": ["<id>", …], "limits": {"message": 1048576, "image": 8388608}}
 //	      the drawing as it is: once, first of all. images are those the Drive has.
 //	{"type": "change", "elements": […], "appState": {…}}
@@ -38,8 +38,13 @@ import (
 //	{"type": "pointers", "pointers": [{"id": 5, "x": 10.5, "y": -3, "tool": "laser", "down": true, "selected": ["<id>", …]}, …]}
 //	      where others point now, in the drawing, and what they have selected when that is another than before. Without
 //	      x and y they point nowhere.
-//	{"type": "closed", "why": …}
-//	      the last one, before the Drive ends the connection: one of the Reasons, which it also gives as it closes.
+//	{"type": "name", "name": "Plan 2.excalidraw"}
+//	      the file was renamed.
+//	{"type": "closed", "why": …, "copy": "Plan (conflict 2026-01-31 15:04).excalidraw", "copyWhy": …}
+//	      the last one, before the Drive ends the connection: one of the Reasons, which it also gives as it closes. When
+//	      the file was replaced, copy is the file beside it that has everything the Drive took. It is not there when
+//	      nothing had been drawn since the drawing was opened, or, with copyWhy, when it could not be saved: "no-access"
+//	      when nobody in the drawing may put a file there; anything else as for a save, and the Drive goes on trying.
 //	an image (binary), that was asked for.
 //
 // From a browser:

@@ -2,6 +2,7 @@ package drawings
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -31,6 +32,14 @@ type disk struct {
 	may    func(name string) bool
 	savers []string
 	panics bool
+	// name is what the file is called when it was renamed, and gone says that it is in the trash.
+	name string
+	gone bool
+	// beside are the copies saved beside the file, mayAdd who may put one there, and failBeside what the next ones end
+	// with.
+	beside     [][]byte
+	mayAdd     func(name string) bool
+	failBeside []error
 	// slow is how long the storage takes over a save.
 	slow time.Duration
 }
@@ -82,7 +91,43 @@ func (d *disk) person(name string) Person {
 			}
 			return d.changed, nil
 		},
+		Look: func(context.Context) (Seen, error) {
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			switch {
+			case d.may != nil && !d.may(name):
+				return Seen{}, ErrMayNot
+			case d.gone:
+				return Seen{}, ErrGone
+			}
+			return Seen{Name: cmp.Or(d.name, "Plan.excalidraw"), Changed: d.changed, Size: int64(len(d.content))}, nil
+		},
+		Beside: func(_ context.Context, body io.Reader, size int64, at time.Time) (string, error) {
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			if d.mayAdd != nil && !d.mayAdd(name) {
+				return "", ErrMayNot
+			}
+			if len(d.failBeside) > 0 {
+				err := d.failBeside[0]
+				d.failBeside = d.failBeside[1:]
+				return "", err
+			}
+			b, err := io.ReadAll(body)
+			if err != nil || int64(len(b)) != size {
+				return "", fmt.Errorf("%d bytes came, not %d: %w", len(b), size, err)
+			}
+			d.beside = append(d.beside, b)
+			return "Plan (conflict " + at.UTC().Format("2006-01-02 15:04") + ").excalidraw", nil
+		},
 	}
+}
+
+// replace is something else writing the file.
+func (d *disk) replace(content string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.content, d.changed = []byte(content), d.changed.Add(time.Hour)
 }
 
 func (d *disk) count() int { d.mu.Lock(); defer d.mu.Unlock(); return d.saves }
@@ -178,6 +223,10 @@ type message struct {
 	Type     string           `json:"type"`
 	May      string           `json:"may"`
 	Why      string           `json:"why"`
+	Name     string           `json:"name"`
+	Line     string           `json:"line"`
+	Copy     string           `json:"copy"`
+	CopyWhy  string           `json:"copyWhy"`
 	State    string           `json:"state"`
 	N        int64            `json:"n"`
 	Refused  []refusal        `json:"refused"`
@@ -415,27 +464,6 @@ func TestASaveWithoutAnAnswerIsNotTakenForSomeoneElses(t *testing.T) {
 		w.rooms.running.Wait()
 		if w.disk.file(t).ids() != "a b" || w.disk.count() != 2 {
 			t.Fatalf("%d saves, of %s", w.disk.count(), w.disk.file(t).ids())
-		}
-	})
-}
-
-func TestAFileChangedOutsideIsNotOverwritten(t *testing.T) {
-	inTime(t, func(t *testing.T) {
-		w := newWorld(t, empty, nil)
-		b := w.open("reka", sessions.Change)
-		b.next("open")
-		b.send(`{"type":"change","n":1,"elements":[%s]}`, el("a", "a0", 1, 1, ""))
-		b.next("taken")
-		w.disk.mu.Lock()
-		w.disk.changed = w.disk.changed.Add(time.Hour)
-		w.disk.mu.Unlock()
-		if m := b.next("closed"); m.Why != string(Replaced) {
-			t.Fatalf("told %+v", m)
-		}
-		<-b.ended
-		w.rooms.running.Wait()
-		if string(w.disk.content) != empty {
-			t.Fatal("it was overwritten")
 		}
 	})
 }

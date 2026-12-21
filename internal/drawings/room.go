@@ -52,8 +52,18 @@ type room struct {
 	// editors are those who changed the drawing, the last one first: it is saved as the first of them who still may.
 	editors []*Session
 
-	// changed is the time the storage has for the file as the room read or saved it last. A save replaces only that.
+	// name is the file's, as it was seen last.
+	name string
+	// changed is the time the storage has for the file as the room read or saved it last, and held is what it holds
+	// then. A save replaces only that.
 	changed time.Time
+	held    written
+	// line is the drawing's history (lines.go).
+	line string
+	// looked is when the file was looked at last, for what something else did to it.
+	looked time.Time
+	// beside is set when something else has written the file: the room is over, but for what it still has to save.
+	beside *beside
 	// version counts the changes, and saved is the count that the file holds.
 	version, saved uint64
 	// first and last are when the first change and the last one came that no save has begun with.
@@ -81,8 +91,19 @@ type written struct {
 	sum  [sha256.Size]byte
 }
 
-func newRoom(rs *Rooms, key Key) *room {
-	return &room{rooms: rs, key: key, ready: make(chan struct{}), wake: make(chan struct{}, 1), places: 1,
+// beside is what a room had when its file was replaced, which it saves as another file.
+type beside struct {
+	copy copied
+	at   time.Time
+	as   []*Session
+	// name is what it was saved as, and why is why it was not, or not yet.
+	name, why string
+	tries     int
+	done      bool
+}
+
+func newRoom(rs *Rooms, key Key, name string) *room {
+	return &room{rooms: rs, key: key, name: name, looked: time.Now(), ready: make(chan struct{}), wake: make(chan struct{}, 1), places: 1,
 		members: map[*Session]struct{}{}, missing: map[string]time.Time{}, persons: map[string]int64{}}
 }
 
@@ -92,7 +113,7 @@ func stack() string { return string(debug.Stack()) }
 func (r *room) enter() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.ended || r.over != "" || r.closing {
+	if r.ended || r.over != "" || r.closing || r.beside != nil {
 		return false
 	}
 	r.places++
@@ -159,6 +180,9 @@ func (r *room) run(person Person) {
 	}()
 	for done := false; !done; {
 		if r.rooms.guarded("saving", r.key, func() { done = r.step() }) != nil {
+			if r.beside != nil {
+				r.beside.done = true
+			}
 			r.end(Broken)
 		}
 	}
@@ -175,6 +199,7 @@ func (r *room) forget() {
 	if rs.open[r.key] == r {
 		delete(rs.open, r.key)
 	}
+	delete(rs.aside, r)
 	if r.d != nil {
 		r.d.remove()
 		rs.take(-r.d.memory, -r.d.disk)
@@ -186,15 +211,18 @@ func (r *room) forget() {
 func (r *room) load(person Person) {
 	ctx, cancel := context.WithTimeout(r.rooms.ctx, loadMost)
 	defer cancel()
-	d, changed, err := r.read(ctx, person)
+	d, changed, held, err := r.read(ctx, person)
 	if err == nil && !r.rooms.take(d.memory, d.disk) {
 		d.remove()
 		err = ErrBusy
 	}
 	if err == nil {
 		r.mu.Lock()
-		r.d, r.changed = d, changed
+		r.d, r.changed, r.held = d, changed, held
 		r.mu.Unlock()
+		if r.line, err = r.rooms.lines.of(r.key, held.sum); err != nil {
+			r.noLine(err)
+		}
 		return
 	}
 	var disk *diskError
@@ -219,24 +247,41 @@ func (r *room) load(person Person) {
 	r.end(why)
 }
 
-func (r *room) read(ctx context.Context, person Person) (*drawing, time.Time, error) {
+// noLine notes that the drawing's line could not be written. The drawing goes on: at worst somebody who was away when it
+// closed is told that it was replaced.
+func (r *room) noLine(err error) {
+	r.rooms.log.Warn("a drawing's line could not be written into the data folder", "place", r.key.Place, "item", r.key.Item, "error", err)
+}
+
+func (r *room) read(ctx context.Context, person Person) (*drawing, time.Time, written, error) {
 	release, err := r.rooms.turn(ctx)
 	if err != nil {
-		return nil, time.Time{}, ErrBusy
+		return nil, time.Time{}, written{}, ErrBusy
 	}
 	defer release()
 	body, changed, err := person.Load(ctx)
 	if err != nil {
-		return nil, time.Time{}, err
+		return nil, time.Time{}, written{}, err
 	}
 	defer body.Close()
-	d, err := readDrawing(body, r.rooms.dir, r.rooms.lim)
-	return d, changed, err
+	in := newSummed(body, 0, nil)
+	d, err := readDrawing(in, r.rooms.dir, r.rooms.lim)
+	if err == nil {
+		if _, err = io.Copy(io.Discard, io.LimitReader(in, r.rooms.lim.File)); err != nil { // what is left: nothing, or spaces
+			d.remove()
+		}
+	}
+	return d, changed, written{in.n, in.sum()}, err
 }
 
 // step waits until something is to be done, and does it. It says whether the room is at its end.
 func (r *room) step() (done bool) {
+	if r.beside != nil && !r.beside.done {
+		r.keepBeside()
+		return false
+	}
 	r.mu.Lock()
+	look := r.looked.Add(r.rooms.timing.Look)
 	unsaved := r.version != r.saved
 	due := r.due()
 	leaving := r.over != "" || r.closing && !unsaved || r.places == 0 && (!unsaved || r.why == string(NoAccess))
@@ -244,20 +289,22 @@ func (r *room) step() (done bool) {
 	if leaving {
 		return r.finish()
 	}
-	var timer <-chan time.Time
-	if unsaved {
-		wait := time.Until(due)
-		if wait <= 0 {
-			r.save()
-			return false
-		}
-		t := time.NewTimer(wait)
-		defer t.Stop()
-		timer = t.C
+	if unsaved && time.Until(due) <= 0 {
+		r.save()
+		return false
 	}
+	if time.Until(look) <= 0 {
+		r.lookAtFile()
+		return false
+	}
+	if unsaved && due.Before(look) {
+		look = due
+	}
+	timer := time.NewTimer(time.Until(look))
+	defer timer.Stop()
 	select {
 	case <-r.wake:
-	case <-timer:
+	case <-timer.C:
 	case <-r.rooms.ctx.Done():
 		r.end(Restarting) // the time to save in is over
 	}
@@ -315,16 +362,23 @@ func (r *room) save() {
 	at := r.start()
 	ctx, cancel := context.WithTimeout(r.rooms.ctx, saveMost)
 	defer cancel()
-	changed, wrote, err := r.write(ctx, at.as, at.copy, at.unchanged)
-	if errors.Is(err, ErrChanged) && at.unsure != nil {
-		// Perhaps it is what the room itself wrote, when the storage did not answer.
-		if since, ours := r.isThere(ctx, at.as, at.unsure); ours {
-			changed, wrote, err = r.write(ctx, at.as, at.copy, since)
+	// The storage is asked by the save too, just before the file is replaced. But only the time it was changed, which
+	// is a whole second: here the length is compared as well.
+	unchanged, err := r.unchanged(ctx, at.as)
+	var changed time.Time
+	var wrote *written
+	if !errors.Is(err, ErrChanged) && !errors.Is(err, ErrGone) {
+		// Whatever else is wrong, the save finds out.
+		changed, wrote, err = r.write(ctx, at.as, at.copy, unchanged)
+		if errors.Is(err, ErrChanged) { // something else wrote it just now: perhaps the same bytes
+			if unchanged, err = r.unchanged(ctx, at.as); err == nil {
+				changed, wrote, err = r.write(ctx, at.as, at.copy, unchanged)
+			}
 		}
 	}
 	switch {
 	case errors.Is(err, ErrChanged):
-		r.end(Replaced)
+		r.replaced()
 	case errors.Is(err, ErrGone):
 		r.end(Gone)
 	default:
@@ -334,12 +388,10 @@ func (r *room) save() {
 
 // saving is what a save begins with.
 type saving struct {
-	copy      copied
-	version   uint64
-	first     time.Time
-	began     time.Time
-	unchanged time.Time
-	unsure    *written
+	copy    copied
+	version uint64
+	first   time.Time
+	began   time.Time
 	// as are those it may be made as, the first one first.
 	as []*Session
 }
@@ -347,8 +399,7 @@ type saving struct {
 func (r *room) start() saving {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	at := saving{copy: r.d.copy(), version: r.version, first: r.first, began: time.Now(), unchanged: r.changed, unsure: r.unsure,
-		as: slices.Clone(r.editors)}
+	at := saving{copy: r.d.copy(), version: r.version, first: r.first, began: time.Now(), as: slices.Clone(r.editors)}
 	r.first = time.Time{} // a change from now on is one that this save does not have
 	clear(r.missing)      // and what has not come by now was waited for long enough
 	for s := range r.members {
@@ -365,7 +416,7 @@ func (r *room) wrote(at saving, changed time.Time, wrote *written, err error) {
 	defer r.mu.Unlock()
 	defer r.tellSaved()
 	if err == nil {
-		r.changed, r.saved, r.kept = changed, at.version, at.began
+		r.changed, r.held, r.saved, r.kept = changed, *wrote, at.version, at.began
 		r.forgetDeleted(time.Now().Add(-deletedFor))
 		r.again, r.tries, r.why, r.unsure = time.Time{}, 0, "", nil
 		return
@@ -402,8 +453,8 @@ func whySaving(err error) string {
 	return string(Storage)
 }
 
-// write saves c as the first of those in as who still may. wrote is what it wrote whole, when the storage did not say
-// whether it took it.
+// write saves c as the first of those in as who still may. wrote is what it wrote whole, also when the storage did not
+// say whether it took it.
 func (r *room) write(ctx context.Context, as []*Session, c copied, unchanged time.Time) (changed time.Time, wrote *written, err error) {
 	release, err := r.rooms.turn(ctx)
 	if err != nil {
@@ -413,42 +464,222 @@ func (r *room) write(ctx context.Context, as []*Session, c copied, unchanged tim
 	err = ErrMayNot
 	for _, s := range as {
 		body := c.reader()
-		sum := sha256.New()
-		out := &tally{r: io.TeeReader(body, sum)}
+		var whole *written
+		// Until the save is known to have ended well, the file is as it was, or as it will be.
+		out := newSummed(body, c.size, func(now sum) {
+			whole = &written{size: c.size, sum: now}
+			sums := []sum{r.held.sum, now}
+			if r.unsure != nil {
+				sums = append(sums, r.unsure.sum)
+			}
+			r.setLine(sums...)
+		})
 		changed, err = s.person.Save(ctx, out, c.size, unchanged)
 		_ = body.Close()
 		if errors.Is(err, ErrMayNot) {
 			continue
 		}
-		if err != nil && whySaving(err) == string(Storage) && out.n == c.size {
-			wrote = &written{size: c.size, sum: [sha256.Size]byte(sum.Sum(nil))}
+		if err == nil && whole == nil {
+			err = errors.New("the save ended before the file was read to its end")
+		}
+		if err == nil {
+			r.setLine(whole.sum)
+		}
+		if err == nil || whySaving(err) == string(Storage) {
+			wrote = whole
 		}
 		return changed, wrote, err
 	}
 	return time.Time{}, nil, err
 }
 
-// isThere says whether the file on the storage is what a save wrote, and when it was changed.
-func (r *room) isThere(ctx context.Context, as []*Session, w *written) (changed time.Time, yes bool) {
+func (r *room) setLine(sums ...sum) {
+	if err := r.rooms.lines.write(r.key, r.line, sums...); err != nil {
+		r.noLine(err)
+	}
+}
+
+// lookAtFile looks whether something else did anything to the file, which an idle room would not see otherwise.
+func (r *room) lookAtFile() {
+	ctx, cancel := context.WithTimeout(r.rooms.ctx, loadMost)
+	defer cancel()
+	r.mu.Lock()
+	r.looked = time.Now()
+	as := r.everyone()
+	r.mu.Unlock()
+	switch _, err := r.unchanged(ctx, as); {
+	case errors.Is(err, ErrChanged):
+		r.replaced()
+	case errors.Is(err, ErrGone):
+		r.end(Gone)
+	}
+}
+
+// everyone is those who changed the drawing, the last one first, and all who are there. Call it with mu held.
+func (r *room) everyone() []*Session {
+	all := slices.Clone(r.editors)
+	for s := range r.members {
+		if !slices.Contains(all, s) {
+			all = append(all, s)
+		}
+	}
+	return all
+}
+
+// unchanged looks at the file as the first of those in as who still may. When it is what the room read or wrote last it
+// returns the time that the storage has for it. When something else wrote it, it is ErrChanged: not when it wrote the
+// same bytes again, and not when it was the room itself, in a save that the storage did not answer.
+func (r *room) unchanged(ctx context.Context, as []*Session) (time.Time, error) {
 	release, err := r.rooms.turn(ctx)
 	if err != nil {
-		return time.Time{}, false
+		return r.changed, ErrBusy
 	}
 	defer release()
+	err = ErrMayNot
 	for _, s := range as {
-		body, changed, err := s.person.Load(ctx)
-		if errors.Is(err, ErrMayNot) {
+		var seen Seen
+		if seen, err = s.person.Look(ctx); errors.Is(err, ErrMayNot) {
 			continue
+		} else if err != nil {
+			break
 		}
-		if err != nil {
-			return time.Time{}, false
+		r.named(seen.Name)
+		if seen.Size == r.held.size && seen.Changed.Unix() == r.changed.Unix() {
+			return r.changed, nil
+		}
+		var body io.ReadCloser
+		var changed time.Time
+		if body, changed, err = s.person.Load(ctx); err != nil {
+			break
 		}
 		defer body.Close()
-		sum := sha256.New()
-		n, err := io.Copy(sum, io.LimitReader(body, w.size+1))
-		return changed, err == nil && n == w.size && [sha256.Size]byte(sum.Sum(nil)) == w.sum
+		is := newSummed(body, 0, nil)
+		if _, err = io.Copy(io.Discard, io.LimitReader(is, r.rooms.lim.File+1)); err != nil {
+			break
+		}
+		now := written{is.n, is.sum()}
+		if now != r.held && (r.unsure == nil || now != *r.unsure) {
+			return time.Time{}, ErrChanged
+		}
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.changed, r.held = changed, now
+		return changed, nil
 	}
-	return time.Time{}, false
+	return r.changed, err
+}
+
+// named tells everyone when the file is called something else.
+func (r *room) named(name string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if name == "" || name == r.name {
+		return
+	}
+	r.name = name
+	for s := range r.members {
+		s.renamed()
+	}
+}
+
+// replaced is what the room does when something else has written its file: it takes no more changes and never writes the
+// file again. If anything was drawn since it opened, it saves what it has as another file beside it. Then everyone is
+// told, and can open the drawing again, as it is now.
+//
+// All that was drawn since then counts, not only what was not saved yet: whatever wrote the file may have had an older
+// one, and did not keep what it replaced.
+func (r *room) replaced() {
+	r.mu.Lock()
+	b := &beside{at: time.Now(), as: r.everyone(), done: r.version == 0}
+	if !b.done {
+		b.copy = r.d.copy()
+	}
+	r.beside = b
+	r.mu.Unlock()
+	if b.done {
+		r.end(Replaced)
+	}
+}
+
+// besideTries is how often the copy is tried before everyone is told that it is not there yet.
+const besideTries = 3
+
+// keepBeside tries to save the room's copy, and waits before the next try. When it goes on failing, everyone is told, and
+// the drawing can be opened again meanwhile.
+func (r *room) keepBeside() {
+	b := r.beside
+	ctx, cancel := context.WithTimeout(r.rooms.ctx, saveMost)
+	name, err := r.writeBeside(ctx, b)
+	cancel()
+	r.mu.Lock()
+	closing := r.closing
+	if err == nil {
+		b.name, b.why, b.done = name, "", true
+		r.saved = r.version
+	} else {
+		b.why = whySaving(err)
+		b.tries++
+		// Nobody may, or the file and its folder are gone: that does not pass.
+		b.done = errors.Is(err, ErrMayNot) || errors.Is(err, ErrGone) || r.rooms.ctx.Err() != nil
+		if b.done && errors.Is(err, ErrGone) {
+			b.why = string(NoAccess)
+		}
+	}
+	r.mu.Unlock()
+	if err == nil {
+		r.rooms.log.Info("a drawing was changed by something else while it was open; what was drawn is in a copy beside it",
+			"place", r.key.Place, "item", r.key.Item)
+	} else if b.tries == 1 || b.done {
+		r.rooms.log.Warn("a drawing was changed by something else while it was open, and the copy of what was drawn could not be saved",
+			"place", r.key.Place, "item", r.key.Item, "again", !b.done, "error", err)
+	}
+	if b.done || b.tries == besideTries || closing {
+		r.rooms.putAside(r)
+		r.end(Replaced)
+	}
+	if b.done {
+		return
+	}
+	wait := min(r.rooms.timing.RetryMost, time.Second<<min(b.tries, 10))
+	if closing {
+		wait = closingRetry
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	for {
+		select {
+		case <-timer.C:
+			return
+		case <-r.rooms.ctx.Done():
+			return
+		case <-r.wake: // perhaps only somebody who left
+			r.mu.Lock()
+			hurry := r.closing && !closing
+			r.mu.Unlock()
+			if hurry {
+				return
+			}
+		}
+	}
+}
+
+// writeBeside saves the copy as the first of those who may put a file there.
+func (r *room) writeBeside(ctx context.Context, b *beside) (name string, err error) {
+	release, err := r.rooms.turn(ctx)
+	if err != nil {
+		return "", ErrBusy
+	}
+	defer release()
+	err = ErrMayNot
+	for _, s := range b.as {
+		body := b.copy.reader()
+		name, err = s.person.Beside(ctx, body, b.copy.size, b.at)
+		_ = body.Close()
+		if !errors.Is(err, ErrMayNot) {
+			return name, err
+		}
+	}
+	return "", err
 }
 
 type tally struct {
@@ -488,8 +719,12 @@ func (r *room) join(s *Session) Reason {
 	switch {
 	case r.over != "":
 		return r.over
-	case r.closing || r.d == nil:
+	case r.closing || r.d == nil || r.beside != nil:
 		return Restarting
+	}
+	if s.person.File != r.name {
+		r.looked = time.Time{} // it was renamed, before they opened it or since
+		r.look()
 	}
 	r.members[s] = struct{}{}
 	r.joins++
@@ -545,7 +780,7 @@ func (r *room) change(from *Session, m *fromBrowser) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	refused := m.refused
-	if r.over != "" || r.closing || r.d == nil {
+	if r.over != "" || r.closing || r.d == nil || r.beside != nil {
 		return // they are being told
 	}
 	if !from.mayChange() {

@@ -13,6 +13,11 @@
 // shape that the file held just as it is here, and that is not in the drawing any more, it is known that it was
 // deleted, and it is here too. One that was changed here since then stays, and goes back into the drawing: it is work
 // that somebody would lose.
+//
+// All of that is about one drawing that only the Drive writes. When something else has written the file, the drawing in
+// it has nothing to do with the one here: comparing the two would put the old one into the new one, or delete what the
+// new one never had. The Drive names each such line of a drawing (internal/drawings/lines.go), and when it comes back
+// with another one, it is over here: what was drawn can be downloaded, and the file opened again from the start.
 
 /** An element of a drawing, as far as this side reads it. */
 export type Element = {
@@ -75,6 +80,9 @@ export type Status = {
 	/** The file: "saved" holds what the Drive has, "waiting" will, "failed" could not be written (saveWhy). */
 	save: "saved" | "waiting" | "failed";
 	saveWhy?: Reason;
+	/** When the file was replaced: what the drawing was saved as, beside it; or why that could not be done (yet). */
+	copy?: string;
+	copyWhy?: Reason;
 	/** Set when the Drive does not take something that is drawn here: "full" or "invalid". For a viewer unsent says it. */
 	refused?: Reason;
 };
@@ -133,6 +141,8 @@ export class Connection {
 	private opened = false;
 	/** Whether the first message, the whole drawing, came over this connection. */
 	private ready = false;
+	/** The drawing's line, as the Drive named it. */
+	private line: string | undefined;
 	private tries = 0;
 	/** When the Drive last said something, or something last went out to it, while it owed an answer. */
 	private lastWord = 0;
@@ -294,7 +304,9 @@ export class Connection {
 		const ws = this.ws;
 		this.ws = null;
 		ws?.close();
-		if (why && !PASSING.has(why)) this.end({ why, message: undefined });
+		// Replaced before it was ever shown here, it only has to be opened once more.
+		const passes = PASSING.has(why) || (why === "replaced" && !this.opened);
+		if (why && !passes) this.end({ why, message: undefined });
 		else this.lose({ why: why || undefined, message: undefined });
 	}
 
@@ -346,6 +358,12 @@ export class Connection {
 		const settings = isObject(m.appState) ? m.appState : {};
 		switch (m.type) {
 			case "open": {
+				const line = typeof m.line === "string" ? m.line : undefined;
+				if (this.opened && line !== this.line) {
+					this.over("replaced");
+					return;
+				}
+				this.line = line;
 				this.got("change", 0);
 				this.ready = true;
 				this.tries = 0;
@@ -422,9 +440,18 @@ export class Connection {
 			case "may":
 				this.say({ canChange: m.may === "change", unsent: this.lacks() });
 				break;
-			case "closed":
+			case "name":
+				if (typeof m.name === "string") this.say({ name: m.name });
+				break;
+			case "closed": {
+				const copy = typeof m.copy === "string" ? m.copy : undefined;
+				const copyWhy = typeof m.copyWhy === "string" ? m.copyWhy : undefined;
+				// The copy has everything that the Drive took, whether the file had it or not.
+				if (copy) this.say({ copy, save: "saved" });
+				else if (copyWhy) this.say({ copyWhy, save: "failed" });
 				this.over(typeof m.why === "string" ? m.why : "");
 				break;
+			}
 		}
 	}
 

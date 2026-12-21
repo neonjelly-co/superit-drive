@@ -72,6 +72,7 @@ type Session struct {
 	toImages   []string        // images asked for that are here
 	wants      map[string]bool // and that are not
 	toMay      bool
+	toName     bool
 	toTaken    *int64
 	toRefused  []refusal
 	toAnswers  []string // for each image they sent, why it was not taken, or ""
@@ -106,6 +107,9 @@ func (s *Session) Lost(now sessions.May) {
 	}
 	s.send()
 }
+
+// Gone tells the session that the file is in the trash, or nowhere: it ends.
+func (s *Session) Gone() { s.end(Gone) }
 
 // Run opens the drawing key for the person, and returns when they have left, or were disconnected. may is what they may
 // do with it as it starts. ctx is the connection's.
@@ -183,11 +187,19 @@ func (s *Session) in(ctx context.Context, r *room, key Key) (why Reason) {
 func (s *Session) say(ctx context.Context, why Reason) {
 	ctx, cancel := context.WithTimeout(ctx, takeMost)
 	defer cancel()
-	_ = s.conn.Write(ctx, false, closed(why).write)
+	_ = s.conn.Write(ctx, false, closed(why, nil).write)
 }
 
-func closed(why Reason) *outgoing {
-	out := small(map[string]any{"type": "closed", "why": why})
+func closed(why Reason, copy *beside) *outgoing {
+	m := map[string]any{"type": "closed", "why": why}
+	if why == Replaced && copy != nil {
+		if copy.name != "" {
+			m["copy"] = copy.name
+		} else if copy.why != "" {
+			m["copyWhy"] = copy.why
+		}
+	}
+	out := small(m)
 	out.last = why
 	return out
 }
@@ -224,6 +236,13 @@ func (s *Session) joined() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.toOpen = true
+	s.send()
+}
+
+func (s *Session) renamed() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.toName = true
 	s.send()
 }
 
@@ -365,9 +384,9 @@ func (s *Session) next() *outgoing {
 	defer s.mu.Unlock()
 	switch {
 	case s.over != "":
-		return closed(s.over)
+		return closed(s.over, r.beside)
 	case r.d == nil:
-		return closed(Restarting)
+		return closed(Restarting, nil)
 	case s.toOpen:
 		s.toOpen, s.toMay, s.behindOn = false, false, true
 		for other := range r.members {
@@ -386,11 +405,14 @@ func (s *Session) next() *outgoing {
 		}
 		state, why := r.state()
 		s.toSaved = &[2]string{state, why}
-		return writeElements(map[string]any{"type": "open", "may": mayName(s.may), "name": s.person.File, "images": images,
+		return writeElements(map[string]any{"type": "open", "may": mayName(s.may), "name": r.name, "line": r.line, "images": images,
 			"limits": map[string]int64{"message": int64(s.rooms.lim.Message), "image": s.rooms.lim.Image}}, elements, append([]field(nil), r.d.settings...))
 	case s.toMay:
 		s.toMay = false
 		return small(map[string]any{"type": "may", "may": mayName(s.may)})
+	case s.toName:
+		s.toName = false
+		return small(map[string]any{"type": "name", "name": r.name})
 	case s.toTaken != nil:
 		out := small(map[string]any{"type": "taken", "n": *s.toTaken, "refused": append([]refusal{}, s.toRefused...)})
 		s.toTaken, s.toRefused = nil, nil

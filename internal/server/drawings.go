@@ -99,7 +99,16 @@ func (s *Server) openDrawing(w http.ResponseWriter, r *http.Request, c call) {
 	// The connection is the session's from here on, and its end the context's: Go's server no longer watches it.
 	ctx := context.WithoutCancel(r.Context())
 	ses := s.drawings.Session(s.drawingPerson(r, c), conn)
-	entry, err := s.enterSession(r, c, drawingsName, ses.Lost)
+	entry, err := s.enterSession(r, c, drawingsName, func(now sessions.May) {
+		if now == sessions.Nothing {
+			// Whoever lost it because it is in the trash is told that. drawingAgain tells the two apart.
+			if _, err := s.drawingAgain(ctx, r, c); errors.Is(err, drawings.ErrGone) {
+				ses.Gone()
+				return
+			}
+		}
+		ses.Lost(now)
+	})
 	if err != nil {
 		why := drawings.Broken
 		switch {
@@ -188,7 +197,53 @@ func (s *Server) drawingPerson(r *http.Request, c call) drawings.Person {
 			saved, err := s.drive.Save(ctx, p, it, body, size, unchanged, c.by(), decide)
 			return saved.Changed, drawingError(err)
 		},
+		Look: func(ctx context.Context) (drawings.Seen, error) {
+			now, err := s.drawingAgain(ctx, r, c)
+			if err != nil {
+				return drawings.Seen{}, err
+			}
+			seen, err := s.drive.Look(ctx, *now.place, *now.item)
+			return drawings.Seen{Name: seen.Name, Changed: seen.Changed, Size: seen.Size}, drawingError(err)
+		},
+		Beside: func(ctx context.Context, body io.Reader, size int64, at time.Time) (string, error) {
+			return s.saveBeside(ctx, r, c, body, size, at)
+		},
 	}
+}
+
+// saveBeside saves body, which a drawing's room had when something else wrote its file, as another file in the same
+// folder, where the person who opened it with the call c must be allowed to put one. The time in its name is UTC, as the
+// Drive does not know anybody's time zone.
+func (s *Server) saveBeside(ctx context.Context, r *http.Request, c call, body io.Reader, size int64, at time.Time) (string, error) {
+	var name string
+	decide := func(ctx context.Context) (index.Place, *index.Item, error) {
+		now, err := s.drawingAgain(ctx, r, c)
+		if err != nil {
+			return index.Place{}, nil, err
+		}
+		if name == "" {
+			name = drive.Beside(now.item.Name, "conflict "+at.UTC().Format("2006-01-02 15:04"))
+		}
+		where := now.access.Up(len(now.item.Above))
+		if !access.Decide(now.person, access.Upload, where) && !access.Decide(now.person, access.UploadAsGuest, where) {
+			return index.Place{}, nil, drawings.ErrMayNot
+		}
+		if len(now.item.Above) == 0 {
+			return *now.place, nil, nil
+		}
+		folder, err := s.drive.Item(ctx, *now.place, now.item.ParentID)
+		return *now.place, &folder, err
+	}
+	p, folder, err := decide(ctx)
+	if err != nil {
+		return "", drawingError(err)
+	}
+	up, err := s.drive.Upload(ctx, p, folder, name, body, size, drive.KeepBoth, c.by(), decide)
+	var bad *drive.BadName
+	if errors.As(err, &bad) {
+		return "", drawings.ErrMayNot // it would not be taken at any other time either
+	}
+	return up.Name, drawingError(err)
 }
 
 // drawingAgain decides again on a call that opened a drawing.

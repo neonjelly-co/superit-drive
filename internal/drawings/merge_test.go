@@ -485,7 +485,7 @@ func BenchmarkAChangeInAFullRoom(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	r := newRoom(rooms, Key{1, 1})
+	r := newRoom(rooms, Key{1, 1}, "")
 	r.d = d
 	s := rooms.Session(Person{}, nil)
 	for i := 0; b.Loop(); i++ {

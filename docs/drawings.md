@@ -43,7 +43,7 @@ Guests, and people with a public link, cannot open drawings in the browser yet: 
 A drawing that is larger, or a file that is damaged, does not open and says so, and can still be downloaded. What does not
 fit any more into an open drawing is not taken, and its page says so.
 
-What is drawn is held in memory while a drawing is open, and its images are in the data folder (`drawings/`, emptied when
+What is drawn is held in memory while a drawing is open, and its images are in the data folder (`drawings/images/`, emptied when
 the Drive starts). In a container of 64 MiB the Drive was seen to use some 20 MiB with a drawing of 60 MB of images open.
 `make test-memory` opens as many drawings as it takes, in as many windows and with as much in them. A third of the people
 draw all the time, all of them point around, one in eight is on a slow line, and images are put in. The Drive then used
@@ -83,9 +83,25 @@ had closed, reads the file it saved: it knows its own file, so no other one is m
 file is read or saved, as with any request (see [Editors](development.md#editors)). A viewer's changes are not taken,
 whatever their browser sends. The room saves as somebody who may still change the file, the last who did first.
 
-**A file that is not the room's any more.** Before each save the storage is asked whether the file is still the one the
-room wrote last. When something else has written it, the room does not write over it: it closes the drawing, and each page
-says so and offers what it has as a download.
+**A file that something else wrote.** Before each save, and once a minute, the room looks at the file on the storage: its
+time and its length. When they are others than the room knows, it compares what is in it. The same bytes, written again
+by a sync say, change nothing. Otherwise the room never writes over it. If anything was drawn since the room opened, it
+saves what it has beside it, once however many are there, as `Plan (conflict 2026-01-31 15:04).excalidraw` (the time is
+UTC; a second one in that minute gets ` (2)`), and closes. Each page then says what the copy is called, and opens the
+file as it is now when asked. The copy is saved as someone who had the drawing open and may put files into its folder.
+When there is nobody, or the storage does not take it, each page says so and offers what it has as a download; the room
+goes on trying in the background, unless nobody may, and the drawing can be opened again meanwhile. What was replaced
+through the Drive itself is in the trash too. Writing the file at the very moment the room replaces it, between its last
+look and the storage's move, cannot be seen: WebDAV has no way to ask for that.
+
+**Who was away while it was replaced** has a page with the old drawing, that comes back by itself. The Drive tells it
+which line of the drawing it opens: a name that stays while only rooms write the file, one after the other, and is
+another after anything else did, also when that was an older version of the drawing. Of another line the page takes and
+sends nothing: it says that the drawing was replaced, and offers what it has as a download. The line, with the sums of
+the file as it was written last, is in the data folder (`drawings/lines/`).
+
+**Renamed or moved** within its place, a drawing stays open, and is saved where it is. In the trash or in another place
+it is closed, and each page offers what it has as a download.
 
 **When the Drive stops,** it saves the open drawings within seven seconds and tells their pages, which come back by
 themselves. When it is killed, each page that is still open sends what the file does not have.

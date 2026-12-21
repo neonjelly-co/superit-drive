@@ -200,6 +200,30 @@ func (d *Drive) uploadedInPlace(ctx context.Context, p index.Place, name string,
 	return d.settle(ctx, p, folder, dir, name, existing, partial, by)
 }
 
+// Look says what the storage has of the file it now: its name, length and the time it was changed.
+func (d *Drive) Look(ctx context.Context, p index.Place, it index.Item) (index.Seen, error) {
+	file, ok := itemPath(p, it)
+	if !ok {
+		return index.Seen{}, ErrGone
+	}
+	ctx, cancel := context.WithTimeout(ctx, storageTimeout)
+	defer cancel()
+	there, err := d.storage.Stat(ctx, file)
+	switch {
+	case errors.Is(err, storage.ErrNotFound):
+		return index.Seen{}, ErrGone
+	case err != nil:
+		return index.Seen{}, storageError(err)
+	case there.Folder:
+		return index.Seen{}, ErrNotAFile
+	}
+	return index.Seen{Name: it.Name, Size: there.Size, Changed: there.Changed}, nil
+}
+
+// Beside is the name for a copy of the file called name that says in brackets what is special about it: "Plan
+// (old).pdf" for "Plan.pdf" and "old".
+func Beside(name, what string) string { return suffixed(name, " ("+what+")", false) }
+
 // removePartial removes an upload's file from the uploads folder, after an upload that did not end in its folder.
 func (d *Drive) removePartial(ctx context.Context, partial string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storageTimeout)
