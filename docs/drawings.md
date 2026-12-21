@@ -7,13 +7,18 @@ served by the Drive itself. It needs no other server, and nothing to be set up. 
 ## Using it
 
 **New → Drawing** makes a drawing in the folder that is open, and opens it. A file's name opens it again, for whoever may
-edit it to draw, and for whoever may view it to look. Several people can have the same drawing open, and what each draws
-appears for the others.
+edit it to draw, and for whoever may view it to look.
+
+Several people can draw in the same drawing at once. What each draws appears for the others, and so do their cursors, with
+their names, and what they have selected; the bar above the drawing shows who else is there. Undo takes back what one did
+oneself. Someone is called what the Drive's member list calls them. Whoever has no name there, or has an email address for
+one, has a made-up name, such as "Alpine Wanderer", always the same one: nobody's email address is told.
 
 There is no button to save. The Drive saves the file ten seconds after the last change, at least once a minute while
 people go on drawing, and when the last person leaves. The bar above the drawing says whether it is saved. When it could
 not be, it says why, the Drive goes on trying, and the page asks before it is closed. Without a connection drawing goes
-on in the page, and is sent once there is one.
+on in the page, and is sent once there is one. What others deleted meanwhile is then gone here too, unless it was changed
+here since.
 
 Images can be pasted, dropped or inserted, and are kept in the file. The menu saves the drawing as a PNG, an SVG or an
 `.excalidraw` file. That file is Excalidraw's own: it opens on excalidraw.com and in every other program that opens such
@@ -49,6 +54,24 @@ writes the file. A browser joins the room over a WebSocket, sends the elements t
 others changed. Of two copies of an element the one with the higher `version` stands, and of the same version the one with
 the lower `versionNonce`: Excalidraw's own rule, so every browser and the room come to the same drawing. The room keeps
 every field it does not know, and so does the file.
+
+**The order** of the elements is in their `index`, which each browser makes for what it puts in: two that put something in
+at the same place make the same one. The room gives the one that came later the next free place, and tells everyone, so it
+is the same everywhere. Excalidraw would have each browser do that for itself, with a result of its own.
+
+**What was deleted.** An `.excalidraw` file holds what is there, not what was deleted, and stays that way: other programs
+open it. The room remembers what was deleted for an hour at least, and for as long as it is open while there is space.
+For whoever comes back after that, their own page knows: it keeps the versions of what the file held at the last save it
+was told of. What is in the page just as it was in the file, and not in the drawing any more, was deleted by somebody, and
+goes. What was changed or made here since, or was never told to be saved, is sent again.
+
+**Slow connections.** The Drive sends a page the next changes when the page has taken the last ones, and then each element
+only as it is by then, so a slow line gets fewer steps, not a growing delay. Cursors go the same way. They are not in the
+file, and each tells only a number of this room, where it points and what is selected.
+
+**When every connection ends at once,** as when the reverse proxy takes new settings, every page comes back by itself in
+about a second, each after a time of its own, and sends what it drew meanwhile. The room goes on where it was, or, when it
+had closed, reads the file it saved: it knows its own file, so no other one is made.
 
 **Who may.** The Drive decides on each person when they join, again when anybody's access changes, and again each time the
 file is read or saved, as with any request (see [Editors](development.md#editors)). A viewer's changes are not taken,
