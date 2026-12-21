@@ -356,7 +356,7 @@ function Saved({ status }: { status: Status }) {
 type Note = { text: string; bad?: boolean; again?: boolean; copy?: boolean };
 
 /** What the person has to know, and may do about it. */
-export function noteOf(s: Status, shown: boolean): Note | null {
+function noteOf(s: Status, shown: boolean): Note | null {
 	const d = t.drawings;
 	if (s.phase === "ended") {
 		const unsaved = shown && (s.unsent || s.save !== "saved");

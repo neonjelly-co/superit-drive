@@ -18,8 +18,8 @@ gives it, never a type from the upload, the storage or the bytes (`internal/serv
 
 Everything else downloads: web pages (`.html`, `.htm`, `.xhtml`), SVG, XML, scripts, and kinds Chrome does not show
 (TIFF, QuickTime `.mov`, Ogg Theora `.ogv`). When an online editor is configured, `.docx`, `.xlsx`, `.pptx`, `.odt`,
-`.ods`, `.odp` and `.csv` open in it instead of downloading (see [Office documents](office.md)). Opening and downloading
-are separate addresses:
+`.ods`, `.odp` and `.csv` open in it instead of downloading (see [Office documents](office.md)). `.excalidraw` files open
+as [drawings](drawings.md). Opening and downloading are separate addresses:
 
 ```
 GET    /api/places/{place}/items/{item}/open        shown in the browser when its kind is on the list; otherwise as …/download

@@ -224,9 +224,9 @@ func TestTheIndexIsOneSQLiteFileInTheDataFolder(t *testing.T) {
 	}
 	for _, e := range entries {
 		// SQLite keeps its write-ahead log next to the file while the Drive runs; backup/ holds the copy of the index a
-		// backup archives (index_copy_test.go).
-		if e.Name() != "index.sqlite" && e.Name() != "index.sqlite-wal" && e.Name() != "index.sqlite-shm" && e.Name() != "backup" {
-			t.Errorf("the data folder holds %q; it should hold only the index and its copy", e.Name())
+		// backup archives (index_copy_test.go), and drawings/ the images of open drawings (internal/drawings).
+		if e.Name() != "index.sqlite" && e.Name() != "index.sqlite-wal" && e.Name() != "index.sqlite-shm" && e.Name() != "backup" && e.Name() != "drawings" {
+			t.Errorf("the data folder holds %q; it should hold only the index, its copy and open drawings", e.Name())
 		}
 	}
 	head := make([]byte, 16)

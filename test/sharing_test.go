@@ -749,8 +749,8 @@ func TestSomeoneGivenPartOfAPlaceCannotTellWhatTheyWereNotGivenFromNothing(t *te
 		}
 		return c.Do(t, t2.method, t2.path, body)
 	}
-	if n := len(tries(0)) + len(uploadTries("")); n != 30 {
-		t.Fatalf("the test tries %d routes that take an item or an upload; internal/server/server_test.go lists 30", n)
+	if n := len(tries(0)) + len(uploadTries("")); n != 31 {
+		t.Fatalf("the test tries %d routes that take an item or an upload; internal/server/server_test.go lists 31", n)
 	}
 	none := tries(nowhere)
 	notGiven := map[string]int64{

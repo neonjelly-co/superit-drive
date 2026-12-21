@@ -18,10 +18,12 @@ what is on the storage. Start from `test/harness` and an existing test. Mail goe
 test itself (`internal/mail/mailtest`). The stand-in storage also has folders that
 refuse or ignore one thing each, such as `MOVE` or `Range`, for the storage check's tests (`test/webdav/storage.conf`).
 Next to the code are unit tests where a rule needs a table: the access rules in `internal/access`, settings, the
-member list, the names that may become paths, the index's ids, and a check that every route goes through the
-authorisation function. The interface has two (`bun test` in `web/`): `src/i18n/catalogue.test.ts` checks its words in
-both languages (see [Languages](using-the-drive.md#languages)), and `src/editors.test.ts` that an editor in the list is
-everywhere it should be; otherwise check the interface in a browser, at phone width too.
+member list, the names that may become paths, the index's ids, the rooms of open drawings (`internal/drawings`: run them
+with `-race`), and a check that every route goes through the authorisation function. The interface has some too (`bun
+test` in `web/`): `src/i18n/catalogue.test.ts` checks its words in both languages (see
+[Languages](using-the-drive.md#languages)), `src/editors.test.ts` that an editor in the list is everywhere it should be,
+and those in `src/drawings` what a drawing's page sends and what is changed of Excalidraw; otherwise check the interface
+in a browser, at phone width too.
 
 **The memory test** (`test/memory`, build tag `memory`, `make test-memory`) builds the image from the Dockerfile and
 runs it with `--memory=64m --memory-swap=64m` against the stand-in storage. It uploads a 256 MiB file with a part cut
@@ -112,7 +114,9 @@ internal/server/       HTTP: routes.go lists every route; server.go's guard runs
                        invitations.go inviting guests, guests.go the guests' sign-in, pages and codes,
                        oversight.go sharing outside the project switched off and what a project admin oversees,
                        held.go the held My files of people who left, handed over or deleted, editors.go the list of
-                       editors and what is open in them, office.go Superit Office
+                       editors and what is open in them, office.go Superit Office, drawings.go Drawings
+internal/drawings/     the rooms of open drawings: each is the one writer of its file, puts together what everyone draws
+                       and saves it; no HTTP in it (message.go: what goes over the connection)
 internal/sessions/     the files open in an editor over a connection that stays: outsiders' limits, and ending each when
                        the access behind it does
 internal/drive/        the Drive's operations, joining the index and the storage: files, folders, the trash,
@@ -133,7 +137,8 @@ internal/storage/      the WebDAV client
 internal/storagecheck/ `superit-drive check-storage`: can a WebDAV server hold the Drive's files?
 web/                   the interface (Vite, React, Tailwind with the Pilot light tokens): the members' page
                        (index.html) and the guests' (guest.html); built into web/dist; src/i18n holds its words in
-                       each language, src/editors.ts its side of the list of editors
+                       each language, src/editors.ts its side of the list of editors, src/drawings the page of a
+                       drawing; vite-excalidraw.ts is what is changed of Excalidraw as it is built
 test/                  tests through HTTP; harness/ runs the Drive; webdav/ is the stand-in storage; memory/ is the
                        64 MiB test
 dev/                   settings and a member list for running locally; notices/ writes THIRD-PARTY-NOTICES.txt
@@ -143,8 +148,8 @@ examples/compose/      the worked example: the Drive behind Caddy and Authelia
 
 ## Editors
 
-An editor opens a kind of file in the browser to work on it. Superit Office is one. Each is one entry on both sides, and
-everything else reads the two lists:
+An editor opens a kind of file in the browser to work on it. Superit Office is one, [Drawings](drawings.md)
+another. Each is one entry on both sides, and everything else reads the two lists:
 
 - **The Drive** (`internal/server/editors.go`): an `editor` in `Server.editors` has its name, the last part of its page's
   address, the extensions it opens now (none while it is not available, which says nothing about the others), whether
@@ -183,7 +188,9 @@ it (the interface's `devDependencies`, the images in the Dockerfile's first stag
 Those licences ask that their notices go with every copy, so `THIRD-PARTY-NOTICES.txt` holds them in full. `make
 notices` writes it (`dev/notices`): it asks Go which modules are compiled into the binary for the published platforms,
 follows the interface's `dependencies` through `web/node_modules`, and copies every licence, notice and patent file at
-the top of each; a package with none stops it, to be read by a person. A test there fails while the file is not what
+the top of each; a package with none stops it, to be read by a person, who puts the text its project publishes in
+`dev/notices/static`. What Excalidraw asks for and the interface leaves out is listed there too, and the interface does
+not build while it holds a package the file does not name. A test there fails while the file is not what
 the dependencies give, so after a change to `go.mod` or `web/package.json`, run `make notices` and read the difference:
 a new licence shows up in it. The file goes out three ways: built into the binary (`superit-drive licenses` prints it
 after the Drive's own licence), in the image under `/licenses`, and next to the interface's files
