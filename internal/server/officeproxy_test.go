@@ -236,7 +236,7 @@ func (e editorAt) download() string {
 	return e.base + "/cool/" + e.escaped() + "/download/a1?WOPISrc=" + e.escaped() + "&compat=/download/a1"
 }
 func (e editorAt) insert() string {
-	return e.base + "/cool/" + e.escaped() + "/insertfile?WOPISrc=" + e.escaped() + "&compat=/insertfile"
+	return e.base + "/cool/" + e.escaped() + "/insertfile?WOPISrc=" + e.escaped() + "&compat=/ws"
 }
 func (e editorAt) clipboard() string {
 	return e.base + "/cool/clipboard?WOPISrc=" + e.escaped() + "&ServerId=ab&ViewId=1&Tag=c2"
@@ -433,8 +433,8 @@ func TestWhatTheEditorIsNotAskedFor(t *testing.T) {
 		// Queries that are not what the page sends.
 		e.download() + "&WOPISrc=" + src, e.download() + "&WOPISrc=" + other.escaped(), in("/cool/" + src + "/download/a1"), in("/cool/" + src + "/download/a1?WOPISrc="),
 		in("/cool/" + src + "/download/a1?wopisrc=" + src), in("/cool/" + src + "/download/a1?%57OPISrc=" + src), e.download() + "&wopisrc=" + src, e.download() + "&x=1",
-		e.download() + "&access_token=" + e.token, e.download() + "&compat=/download/a1", e.download() + ";WOPISrc=" + src, e.download() + "&attachment=1%0d%0aX:1",
-		in("/cool/" + src + "/download/a1" + q + "&compat=/ws"), in("/cool/" + src + "/download/a1?WOPISrc=%zz"),
+		e.download() + "&access_token=" + e.token, e.download() + ";WOPISrc=" + src, e.download() + "&attachment=1%0d%0aX:1",
+		in("/cool/" + src + "/download/a1" + q + "&compat=/metrics"), in("/cool/" + src + "/download/a1" + q + "&compat=/ws&compat=/ws"), in("/cool/" + src + "/download/a1?WOPISrc=%zz"),
 		// Another file than the path says, one that is not open, and addresses that are not the Drive's.
 		in("/cool/" + src + "/download/a1?WOPISrc=" + other.escaped()), in("/cool/" + other.escaped() + "/download/a1" + q), in(strings.TrimPrefix(other.download(), other.base)),
 		in(strings.TrimPrefix(other.media(), other.base)), in(strings.TrimPrefix(other.clipboard(), other.base)),
@@ -488,8 +488,10 @@ func TestWhatGoesOnToTheEditor(t *testing.T) {
 		{"GET", e.base + "/browser/" + version + "/images/a/lc_b-1.svg", "", "", "/browser/" + version + "/images/a/lc_b-1.svg", "default-src 'none'", ""},
 		{"POST", e.page(), e.form(), driveOrigin, "/browser/" + version + "/cool.html?WOPISrc=" + src + "&lang=en&closebutton=1", "own", "no-store"},
 		{"GET", e.download() + "&attachment=0", "", "", "/cool/" + src + "/download/a1?WOPISrc=" + src + "&compat=/download/a1&attachment=0", "sandbox", "no-store"},
-		{"POST", e.insert(), "a picture", ownOrigin, "/cool/" + src + "/insertfile?WOPISrc=" + src + "&compat=/insertfile", "", "no-store"},
+		{"POST", e.insert(), "a picture", ownOrigin, "/cool/" + src + "/insertfile?WOPISrc=" + src + "&compat=/ws", "", "no-store"},
 		{"GET", e.clipboard(), "", "", "/cool/clipboard?WOPISrc=" + src + "&ServerId=ab&ViewId=1&Tag=c2", "", "no-store"},
+		{"GET", e.clipboard() + "&MimeType=text/html,text/plain;charset=utf-8", "", "",
+			"/cool/clipboard?WOPISrc=" + src + "&ServerId=ab&ViewId=1&Tag=c2&MimeType=text%2Fhtml%2Ctext%2Fplain%3Bcharset%3Dutf-8", "", "no-store"},
 		{"POST", e.clipboard(), "copied", ownOrigin, "/cool/clipboard?WOPISrc=" + src + "&ServerId=ab&ViewId=1&Tag=c2", "", "no-store"},
 		{"GET", e.media(), "", "", "/cool/media?WOPISrc=" + src + "&ServerId=ab&ViewId=1&Tag=c2&MediaKey=m.mp4", "", "no-store"},
 	} {
@@ -874,7 +876,7 @@ func TestThePagesThatHoldTheEditor(t *testing.T) {
 	}
 	body := page.Body.String()
 	for _, want := range []string{`<html lang="hu">`, "<title>Offer.docx</title>", "&amp;lang=hu", "JavaScript kell", fmt.Sprintf(`data-back="/s/%s/items/%d?lang=hu"`, g.token, g.offer.ID),
-		"<style>" + visitorOfficeStyle + "</style>", "<script>" + visitorOfficeScript + "</script>"} {
+		`allow="clipboard-read ` + at + `; clipboard-write ` + at + `; fullscreen ` + at + `"`, "<style>" + visitorOfficeStyle + "</style>", "<script>" + visitorOfficeScript + "</script>"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("a visitor's page has no %s:\n%s", want, body)
 		}

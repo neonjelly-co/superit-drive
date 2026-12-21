@@ -24,14 +24,9 @@ export function OfficeEditor({ placeId, itemId }: { placeId: number; itemId: num
 		form.current?.submit();
 	}, [session.data]);
 
+	const origin = originOf(session.data?.editorUrl);
 	useEffect(() => {
-		if (!session.data) return;
-		let origin = "";
-		try {
-			origin = new URL(session.data.editorUrl).origin;
-		} catch {
-			return;
-		}
+		if (!origin) return;
 		const onMessage = (event: MessageEvent) => {
 			if (event.origin !== origin) return;
 			const data = typeof event.data === "string" ? parse(event.data) : event.data;
@@ -41,7 +36,11 @@ export function OfficeEditor({ placeId, itemId }: { placeId: number; itemId: num
 		};
 		window.addEventListener("message", onMessage);
 		return () => window.removeEventListener("message", onMessage);
-	}, [session.data]);
+	}, [origin]);
+
+	// The frame has no address of its own before the form is posted into it, so what it may use is given to the editor's by
+	// name.
+	const allow = ["clipboard-read", "clipboard-write", "fullscreen"].map((use) => `${use} ${origin}`).join("; ");
 
 	return (
 		<div className="flex h-dvh flex-col bg-background text-foreground">
@@ -54,7 +53,7 @@ export function OfficeEditor({ placeId, itemId }: { placeId: number; itemId: num
 				</div>
 			) : (
 				<>
-					<iframe name="office-frame" title={session.data?.name ?? t.office.opening} className="min-h-0 w-full flex-1 border-0" allow="clipboard-read; clipboard-write; fullscreen" />
+					<iframe name="office-frame" title={session.data?.name ?? t.office.opening} className="min-h-0 w-full flex-1 border-0" allow={origin && allow} />
 					{session.data && (
 						<form ref={form} method="post" action={session.data.editorUrl} target="office-frame" className="hidden">
 							<input type="hidden" name="access_token" value={session.data.accessToken} />
@@ -65,6 +64,14 @@ export function OfficeEditor({ placeId, itemId }: { placeId: number; itemId: num
 			)}
 		</div>
 	);
+}
+
+function originOf(address = ""): string {
+	try {
+		return new URL(address).origin;
+	} catch {
+		return "";
+	}
 }
 
 function parse(data: string): unknown {

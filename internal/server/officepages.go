@@ -103,11 +103,11 @@ func (s *Server) visitorOffice(w http.ResponseWriter, r *http.Request, c call) {
 	h.Set("Content-Language", l.Code())
 	h.Set("Referrer-Policy", "strict-origin")
 	if err := visitorOfficeTemplate.Execute(w, struct {
-		Lang, Name, Editor, Token, Expires, Back, NeedsScript string
-		Style                                                 template.CSS
-		Script                                                template.JS
+		Lang, Name, Editor, At, Token, Expires, Back, NeedsScript string
+		Style                                                     template.CSS
+		Script                                                    template.JS
 	}{
-		Lang: l.Code(), Name: c.item.Name, Editor: editorURL(o.editor, o.src, l.Code()), Token: o.token,
+		Lang: l.Code(), Name: c.item.Name, Editor: editorURL(o.editor, o.src, l.Code()), At: originOf(s.office.Outside), Token: o.token,
 		Expires:     strconv.FormatInt(o.expires.UnixMilli(), 10),
 		Back:        keepLang(r)(PublicPrefix + r.PathValue("token") + "/items/" + strconv.FormatInt(c.item.ID, 10)),
 		NeedsScript: editorNeedsScript.In(l),
@@ -136,6 +136,7 @@ form.submit();
 })();
 `
 
+// The frame has no address before the form is posted into it, so what it may use is given to the editor's by name.
 var visitorOfficeTemplate = template.Must(template.New("visitorOffice").Parse(`<!doctype html>
 <html lang="{{.Lang}}">
 <head>
@@ -146,7 +147,7 @@ var visitorOfficeTemplate = template.Must(template.New("visitorOffice").Parse(`<
 <style>{{.Style}}</style>
 </head>
 <body>
-<iframe name="editor" title="{{.Name}}" allow="clipboard-read; clipboard-write; fullscreen"></iframe>
+<iframe name="editor" title="{{.Name}}" allow="clipboard-read {{.At}}; clipboard-write {{.At}}; fullscreen {{.At}}"></iframe>
 <form id="open" method="post" action="{{.Editor}}" target="editor" data-back="{{.Back}}" hidden>
 <input type="hidden" name="access_token" value="{{.Token}}">
 <input type="hidden" name="access_token_ttl" value="{{.Expires}}">

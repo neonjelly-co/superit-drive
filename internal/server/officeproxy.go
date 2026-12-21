@@ -328,6 +328,9 @@ var (
 	anyToken   = regexp.MustCompile(`^[A-Za-z0-9_-]{1,500}\.[A-Za-z0-9_-]{1,100}$`)
 
 	theSource = param{name: "WOPISrc", may: anySource, must: true}
+	// compat is the end of the path once more, or that of the page's connection, for proxies between the page and the editor
+	// that lose it.
+	compat = param{name: "compat", may: regexp.MustCompile(`^(?:/ws|/insertfile|/download/[A-Za-z0-9_.-]{1,200})?$`)}
 )
 
 func officeParams(route officeRoute) []param {
@@ -336,16 +339,17 @@ func officeParams(route officeRoute) []param {
 	case officePage:
 		return []param{theSource, word("lang"), word("closebutton")}
 	case officeSocket:
-		return []param{theSource, {name: "access_token", may: anyToken, must: true}, word("access_token_ttl"), word("no_auth_header"),
+		return []param{theSource, {name: "access_token", may: anyToken, must: true}, word("access_token_ttl"), word("no_auth_header"), compat,
 			{name: "permission", may: regexp.MustCompile(`^(?:edit|view|readonly)$`)},
 			// It would have the editor go on with the session that was cut off, and what its person could do then.
 			{name: "ReconnectToken", may: officeWord, leave: true}}
 	case officeDownload:
-		return []param{theSource, word("attachment"), word("StartSlideNumber")}
+		return []param{theSource, compat, word("attachment"), word("StartSlideNumber")}
 	case officeInsert:
-		return []param{theSource}
+		return []param{theSource, compat}
 	case officeCopied, officePasted, officeMedia:
-		return []param{theSource, word("ServerId"), word("ViewId"), word("Tag"), word("MediaKey")}
+		return []param{theSource, word("ServerId"), word("ViewId"), word("Tag"), word("MediaKey"),
+			{name: "MimeType", may: regexp.MustCompile(`^[A-Za-z0-9/;,=.+*-]{0,300}$`)}}
 	}
 	return nil
 }
@@ -355,7 +359,6 @@ func officeParams(route officeRoute) []param {
 func (a *officeAsked) read(r *http.Request, form url.Values) bool {
 	version, id := r.PathValue("version"), r.PathValue("id")
 	src := r.PathValue("src") // the file's address in the path
-	compat := ""              // the page names the end of the path once more, for proxies that lose it
 	switch a.route {
 	case officeAsset:
 		file := r.PathValue("file")
@@ -367,16 +370,14 @@ func (a *officeAsked) read(r *http.Request, form url.Values) bool {
 			return false
 		}
 	case officeSocket:
-		a.path, compat = "/cool/ws", "/ws"
+		a.path = "/cool/ws"
 	case officeDownload:
-		compat = "/download/" + id
-		a.path = "/cool/" + url.QueryEscape(src) + compat
+		a.path = "/cool/" + url.QueryEscape(src) + "/download/" + id
 		if !officeWord.MatchString(id) {
 			return false
 		}
 	case officeInsert:
-		compat = "/insertfile"
-		a.path = "/cool/" + url.QueryEscape(src) + compat
+		a.path = "/cool/" + url.QueryEscape(src) + "/insertfile"
 	case officeCopied, officePasted:
 		a.path = "/cool/clipboard"
 	case officeMedia:
@@ -385,7 +386,7 @@ func (a *officeAsked) read(r *http.Request, form url.Values) bool {
 			a.path = "/cool/mediavtt"
 		}
 	}
-	values, ok := officeQuery(r.URL.RawQuery, officeParams(a.route), compat)
+	values, ok := officeQuery(r.URL.RawQuery, officeParams(a.route))
 	if !ok {
 		return false
 	}
@@ -414,7 +415,7 @@ func (v officeValues) write() string {
 			b.WriteByte('&')
 		}
 		b.WriteString(p.name + "=")
-		if p.name == "compat" {
+		if p.name == compat.name {
 			b.WriteString(p.value) // as the page writes it
 		} else {
 			b.WriteString(url.QueryEscape(p.value))
@@ -423,12 +424,9 @@ func (v officeValues) write() string {
 	return b.String()
 }
 
-// officeQuery reads a query that may hold params, and "compat" when that is not empty, as "" or the value given. Each may be
-// there once, by its plain name: with two of one, the Drive could look at the one and the editor at the other.
-func officeQuery(raw string, params []param, compat string) (officeValues, bool) {
-	if compat != "" {
-		params = append(slices.Clone(params), param{name: "compat", may: regexp.MustCompile("^(?:" + regexp.QuoteMeta(compat) + ")?$")})
-	}
+// officeQuery reads a query that may hold params. Each may be there once, by its plain name: with two of one, the Drive
+// could look at the one and the editor at the other.
+func officeQuery(raw string, params []param) (officeValues, bool) {
 	seen := map[string]bool{}
 	var out officeValues
 	for raw != "" {
@@ -437,7 +435,7 @@ func officeQuery(raw string, params []param, compat string) (officeValues, bool)
 		name, escaped, _ := strings.Cut(one, "=")
 		value, err := url.QueryUnescape(escaped)
 		i := slices.IndexFunc(params, func(p param) bool { return p.name == name })
-		if err != nil || i < 0 || seen[name] || strings.Contains(one, ";") || !params[i].may.MatchString(value) {
+		if err != nil || i < 0 || seen[name] || !params[i].may.MatchString(value) {
 			return nil, false
 		}
 		seen[name] = true
