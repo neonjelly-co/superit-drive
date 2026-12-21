@@ -91,7 +91,7 @@ func StartOffice(t *testing.T) *Office {
 	o.Env = map[string]string{
 		"DRIVE_ADDRESS": "https://drive.test", "DRIVE_OFFICE_URL": "https://office.test",
 		"DRIVE_OFFICE_DISCOVERY_URL": o.URL + "/hosting/discovery", "DRIVE_WOPI_LISTEN": listen, "DRIVE_WOPI_ADDRESS": wopi,
-		"DRIVE_OUTSIDE_OFFICE_URL": "https://" + OfficeGuests, "SUPERIT_DRIVE_TEST_OFFICE_OUTSIDERS": "1",
+		"DRIVE_OUTSIDE_OFFICE_URL": "https://" + OfficeGuests,
 	}
 	return o
 }

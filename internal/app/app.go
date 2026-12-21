@@ -114,7 +114,7 @@ func Run(ctx context.Context, getenv func(string) string, version string, log *s
 	var officeConfig *server.OfficeConfig
 	if s.Office != nil {
 		officeConfig = &server.OfficeConfig{Public: s.Office.URL, WOPI: s.Office.WOPIAddress, Discovery: discovery,
-			Inside: s.Office.DiscoveryURL, Outside: s.Office.OutsideURL, Outsiders: clock.OfficeOutsiders()}
+			Inside: s.Office.DiscoveryURL, Outside: s.Office.OutsideURL}
 	}
 	srv := server.New(server.Config{
 		ProjectName:  s.ProjectName,

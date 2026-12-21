@@ -321,8 +321,9 @@ func (s *Server) visitorRefusal(w http.ResponseWriter, r *http.Request, status i
 
 // visitorView is what a visitor's page shows.
 type visitorView struct {
-	// Heading and Message are for a page that says why something did not work, instead of the rest.
-	Heading, Message string
+	// Heading and Message are for a page that says why something did not work, instead of the rest. When it is about a file
+	// that they may still download, the page has its Name and Download, and Again is where to try it again, if anywhere.
+	Heading, Message, Again string
 
 	// By says who shared it.
 	By string
@@ -476,6 +477,10 @@ const visitorHTML = `<!doctype html>
 {{- if .Message}}
 <h1>{{.Heading}}</h1>
 <p class="note">{{.Message}}</p>
+{{- if .Download}}
+<p class="note">{{.Name}}</p>
+<p class="actions">{{if .Again}}<a class="button quiet" href="{{.Again}}">{{.W.TryAgain}}</a>{{end}}<a class="button" href="{{.Download}}" download>{{.W.Download}}</a></p>
+{{- end}}
 {{- else}}
 <p class="by">{{.By}}</p>
 {{- if .Crumbs}}

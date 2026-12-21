@@ -34,7 +34,7 @@ func (s *Server) officeEditor() editor {
 		name:       officeName,
 		page:       "edit",
 		extensions: s.officeExtensions,
-		outsiders:  s.office != nil && s.office.Outsiders && s.office.Outside != nil,
+		outsiders:  s.office != nil && s.office.Outside != nil,
 		limits:     sessions.Limits{Guest: 2, Link: 2, Outsiders: 5},
 		routes: append([]route{
 			// The editor page. The place and the file are query values (`?place=&item=`), not parts of the path: the
@@ -45,8 +45,10 @@ func (s *Server) officeEditor() editor {
 			{pattern: "GET /api/office", action: access.Enter, serve: s.officeStatus},
 			{pattern: "POST /api/places/{place}/items/{item}/office", action: access.Download, place: "place", item: "item", serve: s.openInOffice},
 
-			// The same for a guest, and a visitor's page, which has no interface to open the file with (officepages.go).
+			// The same for a guest, and a visitor's page, which has no interface to open the file with (officepages.go). A
+			// guest's page starts a new file from the same blank ones as a member's, at an address it can reach.
 			{pattern: "GET " + GuestPrefix + "/edit", action: access.SignInAsGuest, guest: true, policy: s.guestOfficePolicy(), serve: s.guestOfficePage},
+			{pattern: "GET " + GuestPrefix + "/templates/{name}", action: access.EnterAsGuest, guest: true, serve: s.serveTemplate},
 			{pattern: "POST " + GuestPrefix + "/api/places/{place}/items/{item}/office", action: access.OpenAsGuest, guest: true, place: "place", item: "item", serve: s.openInOffice},
 			{pattern: "GET /s/{token}/items/{item}/edit", action: access.OpenThroughLink, link: "token", item: "item", policy: s.visitorOfficePolicy(), serve: s.visitorOffice},
 		}, officeRoutes()...),
@@ -142,7 +144,7 @@ func (s *Server) officeOpen(w http.ResponseWriter, r *http.Request, c call) (o o
 		o.editor, ok = s.office.Discovery.Current().EditorURL(ext)
 	}
 	if !ok {
-		s.refuse(w, r, http.StatusConflict, noEditor)
+		s.notInOffice(w, r, c, http.StatusConflict, didNotOpen, noEditor)
 		return officeOpening{}, false
 	}
 	if !s.officeHasRoom(w, r, c) {

@@ -91,6 +91,7 @@ export const hu: Messages = {
 		back: "Vissza a Drive-ba",
 		opening: "Megnyitás…",
 		couldNotOpen: "Ezt a fájlt nem lehet megnyitni a böngészőben.",
+		gone: "Ez a fájl már nincs itt, vagy már nem osztják meg veled.",
 	},
 	views: {
 		searchTitle: (q) => `Keresés: „${q}”`,

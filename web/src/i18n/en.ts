@@ -88,6 +88,7 @@ export const en = {
 		back: "Back to the Drive",
 		opening: "Opening…",
 		couldNotOpen: "This file could not be opened in the browser.",
+		gone: "This file is not here any more, or it is no longer shared with you.",
 	},
 	views: {
 		searchTitle: (q: string) => `Search: “${q}”`,

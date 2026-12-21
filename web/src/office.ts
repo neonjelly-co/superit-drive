@@ -1,14 +1,14 @@
 // Superit Office in the list of editors (editors.ts): documents, spreadsheets and presentations.
 import { FileSpreadsheet, FileText, Presentation } from "lucide-react";
-import { ApiError } from "./api";
+import { ApiError, pagesRoot } from "./api";
 import { OfficeEditor } from "./components/office-editor";
 import type { Editor } from "./editors";
 import { t } from "./i18n";
 import { uploadNew } from "./uploads";
 
-/** Uploads a blank file, which the Drive has as a template, under its name in the page's language. */
+/** Uploads a blank file, which the Drive has as a template (for guests too, at an address they can reach), under its name in the page's language. */
 const blank = (template: string, name: () => string) => async (placeId: number, folderId: number | null) => {
-	const res = await fetch(`/templates/${template}`);
+	const res = await fetch(`${pagesRoot()}/templates/${template}`);
 	if (!res.ok) throw new ApiError(res.status, t.editors.couldNotStart);
 	return uploadNew(placeId, folderId, await res.blob(), name());
 };

@@ -12,9 +12,7 @@
 // and SUPERIT_DRIVE_TEST_COPY_RETRY (Go durations) make the copy of the index follow access changes that soon; and
 // SUPERIT_DRIVE_TEST_LINK_LIMIT (bytes) and SUPERIT_DRIVE_TEST_LINK_FILES (a number of files) are how much an upload-only
 // link takes in before it stops, so a test need not send 10 GB or a thousand files; and SUPERIT_DRIVE_TEST_SEARCH_MOST
-// (a Go duration) is how long a search may take before it is ended, so a test need not fill the index; and
-// SUPERIT_DRIVE_TEST_OFFICE_OUTSIDERS (1) has Superit Office take guests and visitors, which the released Drive does not
-// yet. A Drive built any other way, such as the released image, reads no such variable.
+// (a Go duration) is how long a search may take before it is ended, so a test need not fill the index. A Drive built any other way, such as the released image, reads no such variable.
 package clock
 
 import "time"
@@ -48,7 +46,3 @@ func SearchMost() (most time.Duration, ok bool) { return 0, false }
 
 // StopAt is a point in the Drive's work where a test build may stop (SUPERIT_DRIVE_TEST_STOP_AT): here it does nothing.
 func StopAt(point string) {}
-
-// OfficeOutsiders says whether Superit Office takes guests and visitors in a test build
-// (SUPERIT_DRIVE_TEST_OFFICE_OUTSIDERS): always false here, until their pages offer nothing that does not work.
-func OfficeOutsiders() bool { return false }
