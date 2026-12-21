@@ -28,7 +28,27 @@ Not here, though Excalidraw has it: its library, live rooms and share links (sha
 inside a drawing, diagrams made from Mermaid or by AI, and opening another drawing over the one that is open. A file that
 has elements of these keeps them. Chinese, Japanese and Korean texts are in the browser's own font.
 
-Guests, and people with a public link, cannot open drawings in the browser yet: they download them.
+**A file that something else replaces** while it is open, such as an upload over it, a sync or an older snapshot, is not
+written over. What was drawn is saved beside it as `Plan (conflict 2026-01-31 15:04).excalidraw`, the page says so, and
+**Open again** shows the file as it is now.
+
+### Guests and people with a public link
+
+A guest draws in the drawings that were shared with them as editor, together with everybody else, and makes new ones
+where they may upload. As a viewer they watch. Whoever has a public link watches, whatever the page sends. An upload-only
+link opens nothing. They get to a drawing with **Open** or **Edit in the browser** on their own pages, on the Drive's own
+address, and `DRIVE_OUTSIDE_EDITORS=off` (see [Settings](settings.md)) leaves them only the download.
+
+To the others a guest is a made-up name and "(guest)", always the same one, and a visitor a made-up name and "(visitor)"
+for as long as they have the page open. When the link or the guest is removed, the end date comes, or sharing outside the
+project is switched off, the drawing closes for them at once. Opening a drawing counts as one use of the link.
+
+### Bringing drawings from Excalidraw
+
+In Excalidraw, on excalidraw.com or on a server of your own, open the drawing and choose **Save to…** in its menu, then
+**Save to file**. That makes an `.excalidraw` file with the images in it. Upload it into the Drive like any other file, and
+open it there. A drawing with a live room or a share link in Excalidraw is saved in the same way: the link goes on
+showing the old one, so share the file in the Drive instead. Libraries stay in the browser that has them.
 
 ## Limits
 
@@ -39,6 +59,12 @@ Guests, and people with a public link, cannot open drawings in the browser yet: 
 | An image | 8 MiB as it is in the file: about 6 MB |
 | Drawings open at once | 16, in 50 windows, while what is drawn in all of them is below 8 MiB |
 | Images of open drawings, on the Drive's disk | 512 MiB |
+
+Guests and visitors may take half of what all drawings may, so that members can always open some: 8 drawings, with 4 MiB
+drawn in them and 256 MiB of images, in 25 windows, of which 5 for one guest and 15 through one link. A drawing that a
+member has open too counts among those while an outsider is in it. A member who draws in it may go beyond the half, an outsider not.
+A drawing with more than 4 MiB in it does not open for outsiders. Whoever is one too many is told so and let in when there
+is a place. These limits are apart from those of Superit Office.
 
 A drawing that is larger, or a file that is damaged, does not open and says so, and can still be downloaded. What does not
 fit any more into an open drawing is not taken, and its page says so.
@@ -82,6 +108,11 @@ had closed, reads the file it saved: it knows its own file, so no other one is m
 **Who may.** The Drive decides on each person when they join, again when anybody's access changes, and again each time the
 file is read or saved, as with any request (see [Editors](development.md#editors)). A viewer's changes are not taken,
 whatever their browser sends. The room saves as somebody who may still change the file, the last who did first.
+
+**Guests and visitors** come over the Drive's own address, under its public prefix. Their page gets an opening from the
+Drive when it first asks for the drawing, signed for this link or guest and this file, and there is no connection without
+one. It keeps a visitor's name the same when they connect again. A visitor is told nothing of other files, so not what a
+copy beside the drawing is called.
 
 **A file that something else wrote.** Before each save, and once a minute, the room looks at the file on the storage: its
 time and its length. When they are others than the room knows, it compares what is in it. The same bytes, written again

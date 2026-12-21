@@ -89,6 +89,7 @@ GET    /s/{token}/items/{item}             the page of a folder (or a file) insi
 GET    /s/{token}/items/{item}/download    a file, to be saved (as a member's download)
 GET    /s/{token}/items/{item}/open        a file shown in the browser, by the safe list (as a member's …/open)
 GET    /s/{token}/items/{item}/edit        a file in Superit Office, to read, where it takes visitors
+GET    /s/{token}/items/{item}/drawing     a drawing, to watch; …/drawing/live is what its page asks and connects to
 GET    /s/{token}/items/{item}/zip         a folder as one zip (as a member's …/zip, ?item=… too)
 POST   /s/{token}/files?name=…[&turn=…]    a file sent through an upload-only link (below)
 ```
@@ -106,8 +107,8 @@ script and nothing of the members' interface (but an upload-only link's: below):
 who shared it (the maker's display name, never an email address or user id; the project's name when the maker has none
 or has left), the item's name, the folders from the link's item down to the one shown (never anything above), "Download
 all as zip" for a folder, and what is in it: folders open their own page, files have Download, and Open when their kind
-opens in the browser, or in Superit Office where that takes visitors (see [Office documents](office.md#guests-and-visitors)):
-that page has a script and a frame, and a policy of its own. A folder's page lists at most 1,000 items (the zip holds them all). It lists what the index knows:
+opens in the browser, in Superit Office where that takes visitors (see [Office documents](office.md#guests-and-visitors)), or
+as a [drawing](drawings.md#guests-and-people-with-a-public-link): the pages of these two have scripts, and a policy of their own. A folder's page lists at most 1,000 items (the zip holds them all). It lists what the index knows:
 what was put on the storage directly shows once a member has opened its folder, or the walk has passed it; the zip looks
 at the storage. It is in the visitor's language (see [Languages](using-the-drive.md#languages)), with a switch to the other one at the
 bottom.
@@ -287,7 +288,7 @@ passes the reverse proxy: everything of theirs is under `/s/guest`.
   role their invitations give them: a viewer opens and downloads (a file, or a folder as a zip) what was given to them
   and everything in it; an editor also uploads (in one request, or resumable), makes folders, and renames, moves and
   deletes what is inside it, as a member editor does (and, where Superit Office takes guests, makes and changes documents in
-  it: see [Office documents](office.md#guests-and-visitors)), but never the item given to them itself (it is in a folder they
+  it: see [Office documents](office.md#guests-and-visitors); and draws, see [Drawings](drawings.md#guests-and-people-with-a-public-link)), but never the item given to them itself (it is in a folder they
   cannot open), never out of it, never into another place. A guest never shares (no route, and no action), never makes
   or sees a link, never sees who has access, any trash, a place's top folder, the member list, a search, or anyone's
   address but their own; their "Shared with me" names who shared each item by display name (or the project's), as a
@@ -387,6 +388,8 @@ GET    /s/guest/api/editors                           {"editors": [{"name", "ext
 GET    /s/guest/edit?place=…&item=…                   a file in Superit Office, where it takes guests
 GET    /s/guest/templates/{name}                      the blank document, spreadsheet or presentation of New, likewise
 POST   /s/guest/api/places/{place}/items/{item}/office   opens it: the editor's address and a token
+GET    /s/guest/drawing?place=…&item=…                a drawing
+GET    /s/guest/api/places/{place}/items/{item}/drawing  what its page asks, and connects to (a WebSocket)
 GET    /s/guest/api/shared-with-me                    {"items": [{…, "can", "place", "role", "sharedBy", "until"}]}
 GET    /s/guest/api/places/{place}/items/{item}       {"item", "path", "role"}: a file or folder given to them, or inside
 GET    /s/guest/api/places/{place}/items/{item}/items[?wait]     a folder's list, as a member's, without seenBy or addedBy

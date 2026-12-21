@@ -134,7 +134,7 @@ internal/server/       HTTP: routes.go lists every route; server.go's guard runs
                        editors and what is open in them, office.go Superit Office, officeproxy.go passing it on to outsiders,
                        officesocket.go their connections to it, officepages.go the pages it opens in for them,
                        shown.go the name others see of whoever has a document or a drawing open,
-                       drawings.go Drawings
+                       drawings.go Drawings, drawingsoutside.go the same for guests and visitors
 internal/drawings/     the rooms of open drawings: each is the one writer of its file, puts together what everyone draws
                        and saves it; no HTTP in it (message.go: what goes over the connection)
 internal/office/       Superit Office: its discovery document, the tokens and tickets the Drive makes for it, and which of its
@@ -187,6 +187,10 @@ another. Each is one entry on both sides, and everything else reads the two list
 
 Opening through a link is `access.OpenThroughLink`, and only ever reads. A guest's is `access.OpenAsGuest`, and changing
 the file's contents `access.EditAsGuest`.
+
+A guest's or a visitor's page of a drawing asks for it before it connects, and brings along the opening it was given then
+(`internal/server/drawingsoutside.go`): the first time counts as a use, and connecting again does not. A visitor's page is
+`web/visitor.html`, which the Drive serves at the link's address, its files from `/s/guest/assets/`.
 
 A route that opens a file in Superit Office, whoever asks, calls `Server.officeOpen`: it makes the token and counts the
 use. The editor's calls with that token are in [Office documents](office.md#what-the-editor-may-ask-and-who-for).
