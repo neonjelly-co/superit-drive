@@ -3,6 +3,8 @@ package server
 import (
 	"bufio"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"errors"
 	"io"
 	"net"
@@ -17,7 +19,9 @@ import (
 	"github.com/neonjelly-co/superit-drive/internal/drive"
 	"github.com/neonjelly-co/superit-drive/internal/index"
 	"github.com/neonjelly-co/superit-drive/internal/members"
+	"github.com/neonjelly-co/superit-drive/internal/nickname"
 	"github.com/neonjelly-co/superit-drive/internal/sessions"
+	"github.com/neonjelly-co/superit-drive/internal/text"
 )
 
 // Drawings: .excalidraw files, drawn in the Drive's own page (web/src/drawings) and kept by a room in the Drive for as
@@ -116,13 +120,20 @@ func (s *Server) openDrawing(w http.ResponseWriter, r *http.Request, c call) {
 	ses.Run(ctx, drawings.Key{Place: c.place.ID, Item: c.item.ID}, entry.May())
 }
 
-// nameForOthers is what the others in a drawing are told that a member is called: their display name, or "" when they
-// have none, or have their email address or user id there. The page then says "Member". Nobody learns either of those
-// from having a drawing open together.
-func nameForOthers(m members.Member) string {
+// nicknameKey is the key of made-up names, made from the header secret as office.Key is.
+func nicknameKey(headerSecret string) []byte {
+	h := hmac.New(sha256.New, []byte(headerSecret))
+	h.Write([]byte("superit-drive: nicknames"))
+	return h.Sum(nil)
+}
+
+// nameForOthers is what the others in a drawing are told that a member is called: their display name, or a made-up one
+// when they have none, or have their email address or user id there. Nobody learns either of those from having a
+// drawing open together.
+func (s *Server) nameForOthers(m members.Member, lang text.Lang) string {
 	name := strings.TrimSpace(m.DisplayName)
-	if strings.Contains(name, "@") || strings.EqualFold(name, m.UserID) {
-		return ""
+	if name == "" || strings.Contains(name, "@") || strings.EqualFold(name, m.UserID) {
+		return nickname.For(s.nicknames, "member|"+m.UserID, lang)
 	}
 	return name
 }
@@ -133,7 +144,8 @@ func (s *Server) drawingPerson(r *http.Request, c call) drawings.Person {
 	return drawings.Person{
 		File: c.item.Name,
 		ID:   c.member.UserID,
-		Name: nameForOthers(c.member),
+		Name: func(lang text.Lang) string { return s.nameForOthers(c.member, lang) },
+		Lang: text.Of(r),
 		Load: func(ctx context.Context) (io.ReadCloser, time.Time, error) {
 			now, err := s.drawingAgain(ctx, r, c)
 			if err != nil {

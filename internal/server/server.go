@@ -124,6 +124,8 @@ type Server struct {
 	sessions       *sessions.Register
 	// drawings are the rooms of open drawings (drawings.go), nil without any.
 	drawings *drawings.Rooms
+	// nicknames is the key of the names made up for people who have none to show (internal/nickname).
+	nicknames []byte
 	// The log's lines that anyone can cause, each written at most once in seldom.Each: a change refused for its Origin
 	// (logRefusedChange); and, of the asks for a sign-in link, that some were dropped (askForCode), that one came too
 	// soon after a link was sent to its guest, and that too many links were sent to everyone (sendCode).
@@ -154,6 +156,7 @@ func New(c Config) *Server {
 		sharedMails:     newMailCount(sharedMailsPerHour, time.Hour),
 		office:          c.Office,
 		officeKey:       office.Key(c.HeaderSecret),
+		nicknames:       nicknameKey(c.HeaderSecret),
 		outsideEditors:  c.OutsideEditors,
 		drawings:        c.Drawings}
 	s.editors = []editor{s.officeEditor(), s.drawingsEditor()}

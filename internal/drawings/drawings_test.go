@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/neonjelly-co/superit-drive/internal/sessions"
+	"github.com/neonjelly-co/superit-drive/internal/text"
 )
 
 // disk is a file on a storage that can fail, as the server's side of a room has it.
@@ -38,7 +39,7 @@ func (d *disk) person(name string) Person {
 	return Person{
 		File: "Plan.excalidraw",
 		ID:   name,
-		Name: strings.ToUpper(name),
+		Name: func(text.Lang) string { return strings.ToUpper(name) },
 		Load: func(context.Context) (io.ReadCloser, time.Time, error) {
 			d.mu.Lock()
 			defer d.mu.Unlock()

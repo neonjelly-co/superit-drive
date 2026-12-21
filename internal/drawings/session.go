@@ -405,7 +405,7 @@ func (s *Session) next() *outgoing {
 		return out
 	case s.toPeople:
 		s.toPeople = false
-		return small(map[string]any{"type": "people", "you": s.number, "people": r.people()})
+		return small(map[string]any{"type": "people", "you": s.number, "people": r.people(s.person.Lang)})
 	case !s.behindOn && (len(s.toElements) > 0 || s.toSettings):
 		s.behindOn = true
 		elements := make([]*element, 0, len(s.toElements))

@@ -14,7 +14,7 @@ export const idOf = (hue: number) => String.fromCharCode(HUES * 2 + hue);
 
 const colorOf = (who: number) => `hsl(${hueOf(who) * 10}, 100%, 83%)`;
 
-const nameOf = (p: Peer) => p.name.trim() || t.drawings.member;
+const nameOf = (p: Peer) => p.name;
 const short = (name: string) => (name.length > 40 ? `${name.slice(0, 39)}…` : name);
 
 /** Everyone else in the drawing, for Excalidraw: their cursors with their names, and what they have selected. */

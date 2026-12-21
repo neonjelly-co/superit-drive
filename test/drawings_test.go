@@ -348,13 +348,32 @@ func TestNoAddressIsToldInADrawing(t *testing.T) {
 	for _, m := range everyone {
 		pens = append(pens, draws(t, d.As(m), placeID, plan.ID))
 	}
-	names := map[string]int{}
-	for _, p := range pens[len(pens)-1].next("people").People {
-		names[p.Name]++
+	// The three have made-up names, the same whenever they come, and in each language.
+	called := func(p *pen) (names []string) {
+		for _, one := range p.next("people").People {
+			names = append(names, one.Name)
+		}
+		return names
 	}
-	if len(names) != 3 || names[reka.DisplayName] != 1 || names[bence.DisplayName] != 1 || names[""] != 3 {
-		t.Errorf("they are called %v", names)
+	names := called(pens[4])
+	if len(names) != 5 || names[0] != reka.DisplayName || names[1] != bence.DisplayName {
+		t.Fatalf("they are called %q", names)
 	}
+	for _, name := range names[2:] {
+		if len(strings.Fields(name)) != 2 {
+			t.Errorf("somebody is called %q", name)
+		}
+	}
+	magyar, status := d.As(kata).WebSocket(t, drawingPath(placeID, plan.ID)+"?lang=hu")
+	if magyar == nil {
+		t.Fatalf("refused: %d", status)
+	}
+	again := &pen{t: t, ws: magyar}
+	again.opened = again.next("open")
+	if in := called(again); len(in) != 6 || in[0] != reka.DisplayName || in[2] != in[5] || in[2] == names[2] || len(strings.Fields(in[2])) < 2 {
+		t.Errorf("in Hungarian they are called %q, in English %q", in, names)
+	}
+	again.leave()
 	for i, p := range pens {
 		p.send(false, fmt.Sprintf(`{"type":"pointer","x":%d,"y":1,"tool":"laser","down":true,"selected":["s"]}`, i))
 	}

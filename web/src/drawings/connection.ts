@@ -29,7 +29,7 @@ export type Settings = { readonly [key: string]: unknown };
 
 /** Where somebody points in the drawing. */
 export type Pointer = { readonly x: number; readonly y: number; readonly tool: "pointer" | "laser"; readonly down: boolean };
-/** Another window that has the drawing open. who is the person, name what the Drive calls them, or "". */
+/** Another window that has the drawing open. who is the person, name what the Drive calls them. */
 export type Peer = {
 	readonly id: number;
 	readonly who: number;

@@ -25,6 +25,8 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"github.com/neonjelly-co/superit-drive/internal/text"
 )
 
 // Key names a drawing: the file's place and id, which renaming and moving it within its place do not change. A copy of
@@ -87,8 +89,10 @@ type Person struct {
 	File string
 	// ID is who they are, the same in each of their windows. Nobody is told.
 	ID string
-	// Name is what the others in the drawing are told they are called, or "" when there is no name to tell.
-	Name string
+	// Name is what the others in the drawing are told they are called, in the language of whoever is told; Lang is
+	// their own language, in which they are told the others'.
+	Name func(text.Lang) string
+	Lang text.Lang
 	// Load opens the file, and says when it was changed last.
 	Load func(ctx context.Context) (body io.ReadCloser, changed time.Time, err error)
 	// Save replaces the file with body, of size bytes, if it is still the one changed at unchanged, and says when it is

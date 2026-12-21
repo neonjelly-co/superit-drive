@@ -10,6 +10,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/neonjelly-co/superit-drive/internal/text"
 )
 
 const (
@@ -508,11 +510,11 @@ func (r *room) tellPeople() {
 	}
 }
 
-// people are those who are there, in the order they came. Call it with mu held.
-func (r *room) people() []personOut {
+// people are those who are there, in the order they came, with their names in lang. Call it with mu held.
+func (r *room) people(lang text.Lang) []personOut {
 	people := make([]personOut, 0, len(r.members))
 	for s := range r.members {
-		people = append(people, personOut{ID: s.number, Who: s.who, Name: s.person.Name})
+		people = append(people, personOut{ID: s.number, Who: s.who, Name: s.person.Name(lang)})
 	}
 	slices.SortFunc(people, func(a, b personOut) int { return cmp.Compare(a.ID, b.ID) })
 	return people
