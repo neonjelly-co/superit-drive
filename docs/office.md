@@ -28,6 +28,35 @@ The Drive reads `DRIVE_OFFICE_DISCOVERY_URL` to learn which files the editor ope
 one that worked. Until one has worked, editing is unavailable and the Drive tries again every few seconds, then every
 ten minutes.
 
+## What the editor may ask, and who for
+
+Every call names one file and carries a token. The token says who it was made for (a member by user id, a guest or a
+public link by its id in the index), which file, and until when, signed with a key made from `DRIVE_HEADER_SECRET`. It
+says nothing of what they may do, and holds no secret: not the link's address, not the guest's session. The Drive reads
+everything else anew at every call, and at a save or a wait in line once more when it is over: the member list, the
+guest or the link, where the file is now, and what is given there.
+
+| The editor's call | Member | Guest | Visitor with a public link |
+|---|---|---|---|
+| `GET /wopi/files/{file}` (CheckFileInfo), `GET …/contents` (GetFile) | who may download the file | viewer or editor of the file | through a view link on it or a folder above it; never an upload-only link |
+| `POST …/contents`, `X-WOPI-Override: PUT` (PutFile) | editor of the file | editor of the file | never |
+| `POST /wopi/files/{file}`, `RENAME_FILE` | who may rename it in the Drive | who may rename it in the Drive | never |
+| Any other `X-WOPI-Override`: locks, `PUT_RELATIVE` (save as), `DELETE` and the rest | never: 501 | never: 501 | never: 501 |
+
+A token that was altered, has ended, or is for another file is answered 401. Whoever may not do what is asked, or no
+longer, is answered 404, as for a file that is not there. So is every call for a guest or a visitor while
+`DRIVE_OUTSIDE_EDITORS` is off, or while Superit Office takes no outsiders.
+
+**Superit Office takes no guests or visitors yet.** No page opens a file in it for them, and their tokens are refused.
+What is above for them, and below, is how it will be once it does:
+
+- **Names.** Everyone who has the file open sees a guest as their address, marked as a guest, and anyone who came with
+  a link as "Visitor through a link", in the language each opened the file in. An outsider is not told the user id of
+  the file's owner.
+- **Uses.** Opening a file is one use of the link, or of the guest's invitations. What the editor asks for after that,
+  and connecting again, is none.
+- **Their files** are read in the outsiders' line for transfers.
+
 ## When the file changed meanwhile
 
 A save names the time the editor last read the file. If the storage holds a newer one, the Drive refuses the save and

@@ -160,6 +160,9 @@ everything else reads the two lists:
 Opening through a link is `access.OpenThroughLink`, and only ever reads. A guest's is `access.OpenAsGuest`, and changing
 the file's contents `access.EditAsGuest`.
 
+A route that opens a file in Superit Office, whoever asks, calls `Server.officeOpen`: it makes the token and counts the
+use. The editor's calls with that token are in [Office documents](office.md#what-the-editor-may-ask-and-who-for).
+
 **A file open over a connection that stays** (a WebSocket) is registered with `Server.enterSession`, for a member too. It
 counts towards the editor's limits for outsiders (for each guest, each link, and all of them together; never a member's)
 until its `Leave`. When the person may do less than before, the session is told what is left: `View` when they may still
