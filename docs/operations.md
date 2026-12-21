@@ -218,12 +218,13 @@ upload-only link too), or one part of a resumable upload. Three rules hold the f
   start-up line in the log says which.
 
 Measured with `make test-memory` (see [Develop](development.md)): the image in a container with `--memory=64m --memory-swap=64m`, against the
-stand-in storage, idles at about 4.5 MiB; with 40 downloads (half of them read at 8 MiB/s) and 10 resumable uploads
-of 256 MiB each at once, it peaked at 46 to 49.6 MiB over three runs, of which about 13 to 16 MiB was the Drive's own
-memory and 29 to 31 MiB network buffers, and never reached the limit (Docker Desktop on an Apple Silicon Mac, arm64).
+stand-in storage, idles at about 16 MiB; with 40 downloads (half of them read at 8 MiB/s) and 10 resumable uploads
+of 256 MiB each at once, it peaked at 61 MiB in each of two runs, of which about 20 MiB was the Drive's own
+memory and 36 MiB network buffers, and never reached the limit (Docker Desktop on an Apple Silicon Mac, arm64). With
+drawings and Superit Office open too, see [Drawings](drawings.md#limits).
 Then 12 strangers sending files of 256 MiB at once through an [upload-only link](public-links-and-guests.md#upload-only-links), each in one
-request (8 in flight, the rest waiting their turn), while members downloaded 10 (half of them slowly), reached 29.5 MiB,
-of which 13.7 MiB the Drive's own memory and 9.9 MiB network buffers.
+request (8 in flight, the rest waiting their turn), while members downloaded 10 (half of them slowly), reached 38 MiB,
+of which 18 MiB the Drive's own memory and 12 MiB network buffers.
 Walking a storage of 50,000 files in 402 folders (and one folder of 20,000, more than a look reads) took 3½ minutes and
 its highest was 38 MiB, of which 17.5 MiB the Drive's own memory and 16 MiB page cache (the index's file, which the
 kernel takes back first); eight people then opening the folder of 10,000 files at once reached 59 MiB, of which 35 MiB
