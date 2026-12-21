@@ -6,7 +6,8 @@ replaces the bytes. The old bytes are not kept in the trash, and there is no his
 snapshot is the way back to an earlier copy.
 
 Version 1 opens `.docx`, `.xlsx`, `.pptx`, `.odt`, `.ods` and `.odp`, and `.csv`. A viewer opens the file read-only.
-A guest and a visitor with a public link keep downloading. Two members who open the same file edit it together: the
+A guest and a visitor with a public link keep downloading, unless the editor takes them too (see
+[Guests and visitors](#guests-and-visitors)). Two members who open the same file edit it together: the
 editor joins them into one session. The Drive does not lock the file itself.
 
 The editor is Collabora Online (the CODE image). The Drive does not run it. Whoever runs the Drive runs Collabora
@@ -47,15 +48,74 @@ A token that was altered, has ended, or is for another file is answered 401. Who
 longer, is answered 404, as for a file that is not there. So is every call for a guest or a visitor while
 `DRIVE_OUTSIDE_EDITORS` is off, or while Superit Office takes no outsiders.
 
-**Superit Office takes no guests or visitors yet.** No page opens a file in it for them, and their tokens are refused.
-What is above for them, and below, is how it will be once it does:
+Everyone who has a file open sees who else has (names and ids in CheckFileInfo), so none of it says more than it must:
 
-- **Names.** Everyone who has the file open sees a guest as their address, marked as a guest, and anyone who came with
-  a link as "Visitor through a link", in the language each opened the file in. An outsider is not told the user id of
-  the file's owner.
-- **Uses.** Opening a file is one use of the link, or of the guest's invitations. What the editor asks for after that,
-  and connecting again, is none.
-- **Their files** are read in the outsiders' line for transfers.
+- **Names.** A member is shown by their display name. One who has none, or whose display name holds an email address,
+  gets a made-up name, such as "Alpine Wanderer". So does a guest, as "Alpine Wanderer (guest)", and anyone who came
+  with a link, as "Alpine Wanderer (visitor)", in the language each opened the file in. No email address is ever shown.
+  A member's and a guest's made-up name is always the same; a visitor's is another each time they open a file, as
+  several people may share one link.
+- **Ids.** The editor knows a person by a made-up id too, a member as well: 32 characters made with a key from
+  `DRIVE_HEADER_SECRET`. It never sees a user id in CheckFileInfo. The file's owner is only "project" to an outsider.
+
+## Guests and visitors
+
+With `DRIVE_OUTSIDE_OFFICE_URL` set, the Drive passes the editor on to guests and visitors, who cannot reach it at its
+own address, behind the sign-in. That is a second host for the Drive itself, and why it is one is in
+[ADR 0003](adr/0003-the-online-editor-for-outsiders-has-a-host-of-its-own.md). Everything is the same for members.
+
+**No released Drive offers it yet.** The pages have no button that opens a file there for outsiders, so Superit Office
+still takes none of them, whatever the setting says. The Drive that the tests build has it on (see
+[Tests](development.md)).
+
+**What the reverse proxy does.** It passes that host on to the Drive's own port, without sign-in, with the `Host` header
+as it came, and lets WebSockets through. It removes `Drive-Secret`, `Remote-*` and the sign-in's cookies that a browser
+sends. It need only pass on `/s/office/`: the Drive answers 404 to anything else on that host, and to `/s/office/` on
+any other. The editor itself must allow the Drive's own address to show it in a frame (Collabora's
+`net.frame_ancestors`), and stays closed to the internet.
+
+**Who the address is for.** It holds a ticket, `/s/office/<ticket>/`, which names one guest or one link by its id, signed,
+never the link's address or the guest's session. It lasts between nine and ten hours, as the editor's own token does,
+so that a page can connect again as long as its token is good, and no longer. It is the same for all documents that
+person opens within the hour, so the browser fetches the editor's files once. By itself it only gets those files, which
+are the same for everyone. Each request is decided by what the person may do at that moment, and beyond that:
+
+| Request | Needs |
+|---|---|
+| The editor's own files | that the guest or the link may open something here now |
+| The page (`POST …/cool.html`), and the connection (`…/cool/ws`) | the file's token, for the same person and file; an `Origin` of the Drive, or of the editor's host |
+| A download (an export, a print), a video in the document, what was copied | that the person has that file open now, over such a connection |
+| Putting a picture in, pasting something large | the same, and that they may change the file |
+
+The last two carry no token in the editor's own page, so the open connection stands for it.
+
+**What is passed on.** Only the paths above, with the query names the editor's page uses, each once. The path, the query and the
+headers sent to the editor are made anew, with no cookie, no `Drive-Secret`, `Remote-*` or `X-Forwarded-*`, and the
+members' address of the editor as `Host`. Converting, the console, figures, settings, signing and anything unknown are
+answered 404.
+
+**The messages on the connection** are read, and passed on from a list, by their first word (`internal/office/messages.go`).
+A viewer's list is what the page needs to show a file, move about in it, search it, copy from it, present it and download
+it. A guest who may edit has the words for editing besides, and of the editor's commands (`uno`) all but those that
+reach past the document or fetch an address. It is a list and not a list of what is closed, because a new version may
+add a message that does more than anyone here knows. A message that is not on it is left out, and the connection goes on. So
+closed to outsiders are the assistant, links to other documents, slides taken out of another presentation, saving to
+another place and older versions.
+
+**Limits.** At most 5 files are open in the editor for all outsiders together, 2 for each guest and 2 for each link.
+Members are not counted, and open files whatever the outsiders do. A file above 20 MB is not opened for an outsider.
+Each is told why, and offered the download.
+
+**When access ends** (the link or the invitation removed or over, sharing outside switched off, the file in the trash, the
+guest signed out everywhere), the connection is closed at once and the page says so. What the editor had not saved is
+lost. A guest who may only view from now on is connected again, as a viewer. One who may edit from now on opens the
+file again for that.
+
+After the Drive restarts, the page connects again when the person clicks in the document.
+
+**Uses.** Opening a file is one use of the link, or of the guest's invitations. What the editor asks for after that, and
+connecting again, is none. The files themselves are read in the outsiders' line for transfers, and the editor's own
+files, about ninety for one page, have a line of their own.
 
 ## When the file changed meanwhile
 
@@ -92,7 +152,7 @@ opened again. Saving still works: the editor knows the file by its id, not its n
 
 ## What is not in version 1
 
-- Guests and public links cannot edit.
+- Guests and visitors cannot open a file in the editor (see [Guests and visitors](#guests-and-visitors)).
 - No version history, and a save does not put the old bytes in the trash.
 - No locks of the Drive's own. Collabora's session is what joins people in one file.
 - The worked example runs Collabora CODE `26.04.6.2.1`. CODE is a rolling release. A deployment that needs a supported

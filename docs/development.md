@@ -23,6 +23,21 @@ authorisation function. The interface has two (`bun test` in `web/`): `src/i18n/
 both languages (see [Languages](using-the-drive.md#languages)), and `src/editors.test.ts` that an editor in the list is
 everywhere it should be; otherwise check the interface in a browser, at phone width too.
 
+**The test with the real Superit Office** (`test/office_test.go`) runs its image, about 600 MB to fetch the first time, and
+opens a document in it as a guest and as a visitor, through the Drive, the way its page does. It also reads the program
+of the editor's page, and fails when that has a message, a path or a query name the Drive does not know. Run it before
+taking a new version of the editor:
+
+```sh
+SUPERIT_DRIVE_TEST_OFFICE_IMAGE=ghcr.io/neonjelly-co/superit-office:<version> go test -count=1 -run TestTheRealOffice ./test
+```
+
+For each one it names, find out what it does. Is it about this document and this person only? Then it goes on a list in
+`internal/office/messages.go` or a route in `internal/server/officeproxy.go`; if not, among those the test knows are left
+out, with the reason. Then make that version the test's (`harness.OfficeImage`). It cannot see what the editor's program
+only makes while it runs, and it does not compare the commands (`uno`): read the release notes for new ones that open,
+fetch or run something, for `closedCommands`.
+
 **The memory test** (`test/memory`, build tag `memory`, `make test-memory`) builds the image from the Dockerfile and
 runs it with `--memory=64m --memory-swap=64m` against the stand-in storage. It uploads a 256 MiB file with a part cut
 off and resumed, then sends 40 downloads (half of them read slowly) and 10 resumable uploads of 256 MiB each through it
@@ -50,7 +65,9 @@ the copy of the index follow access changes that soon (see [The copy of the inde
 `SUPERIT_DRIVE_TEST_LINK_LIMIT` (bytes) and `SUPERIT_DRIVE_TEST_LINK_FILES` (files) are how much an upload-only link
 takes in before it is full, so a test need not send 10 GB or a thousand files (see [Upload-only links](public-links-and-guests.md#upload-only-links)); and
 `SUPERIT_DRIVE_TEST_SEARCH_MOST` (a Go duration) is how long a search may take before it is ended, so a test need not
-fill the index (see [Search](using-the-drive.md#search)). A Drive
+fill the index (see [Search](using-the-drive.md#search)); and
+`SUPERIT_DRIVE_TEST_OFFICE_OUTSIDERS=1` lets Superit Office take guests and visitors, once `DRIVE_OUTSIDE_OFFICE_URL` is set
+(see [Guests and visitors](office.md#guests-and-visitors)). A Drive
 built without the tag reads no such variable. Tests change the storage directly with the harness's own WebDAV client
 (`Drive.Storage`), including a `MOVE` that keeps a file's time (a storage that answered wrong for a while), `Fill`,
 which puts thousands of files straight onto the stand-in storage's disk, and `Snapshot` and `RollBack`, which copy the
@@ -112,7 +129,12 @@ internal/server/       HTTP: routes.go lists every route; server.go's guard runs
                        invitations.go inviting guests, guests.go the guests' sign-in, pages and codes,
                        oversight.go sharing outside the project switched off and what a project admin oversees,
                        held.go the held My files of people who left, handed over or deleted, editors.go the list of
-                       editors and what is open in them, office.go Superit Office
+                       editors and what is open in them, office.go Superit Office, officeproxy.go passing it on to outsiders,
+                       officesocket.go their connections to it, officepages.go the pages it opens in for them,
+                       shown.go the name others see of whoever has a document open
+internal/office/       Superit Office: its discovery document, the tokens and tickets the Drive makes for it, and which of its
+                       page's messages are passed on for outsiders (messages.go, frames.go)
+internal/nickname/     made-up names for people who have none to show
 internal/sessions/     the files open in an editor over a connection that stays: outsiders' limits, and ending each when
                        the access behind it does
 internal/drive/        the Drive's operations, joining the index and the storage: files, folders, the trash,
