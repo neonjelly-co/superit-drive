@@ -16,6 +16,7 @@ import (
 	"github.com/neonjelly-co/superit-drive/internal/drive"
 	"github.com/neonjelly-co/superit-drive/internal/index"
 	"github.com/neonjelly-co/superit-drive/internal/office"
+	"github.com/neonjelly-co/superit-drive/internal/sessions"
 	"github.com/neonjelly-co/superit-drive/internal/text"
 )
 
@@ -25,14 +26,17 @@ const officeMost = 512 << 20
 // officeName is Superit Office's name in the list of editors.
 const officeName = "office"
 
-// officeEditor is Superit Office in the list of editors (editors.go). It takes no outsiders yet: no route opens a file
-// for them, and a token of theirs is refused (officeTakesOutsiders).
+// officeEditor is Superit Office in the list of editors (editors.go). Guests and visitors use it at an address of its own
+// (officeproxy.go), so it takes none of them without one: then the routes for them are not there, and a token of theirs is
+// refused (officeTakesOutsiders).
 func (s *Server) officeEditor() editor {
 	return editor{
 		name:       officeName,
 		page:       "edit",
 		extensions: s.officeExtensions,
-		routes: []route{
+		outsiders:  s.office != nil && s.office.Outsiders && s.office.Outside != nil,
+		limits:     sessions.Limits{Guest: 2, Link: 2, Outsiders: 5},
+		routes: append([]route{
 			// The editor page. The place and the file are query values (`?place=&item=`), not parts of the path: the
 			// interface's files are addressed relative to the page (`./assets/…`), and a path with more parts would send
 			// the browser looking for them under /edit/. The file it opens is decided by the API, so the route names no
@@ -40,7 +44,12 @@ func (s *Server) officeEditor() editor {
 			{pattern: "GET /edit", action: access.Enter, policy: s.officePolicy(), serve: s.serveInterface},
 			{pattern: "GET /api/office", action: access.Enter, serve: s.officeStatus},
 			{pattern: "POST /api/places/{place}/items/{item}/office", action: access.Download, place: "place", item: "item", serve: s.openInOffice},
-		},
+
+			// The same for a guest, and a visitor's page, which has no interface to open the file with (officepages.go).
+			{pattern: "GET " + GuestPrefix + "/edit", action: access.SignInAsGuest, guest: true, policy: s.guestOfficePolicy(), serve: s.guestOfficePage},
+			{pattern: "POST " + GuestPrefix + "/api/places/{place}/items/{item}/office", action: access.OpenAsGuest, guest: true, place: "place", item: "item", serve: s.openInOffice},
+			{pattern: "GET /s/{token}/items/{item}/edit", action: access.OpenThroughLink, link: "token", item: "item", policy: s.visitorOfficePolicy(), serve: s.visitorOffice},
+		}, officeRoutes()...),
 	}
 }
 
@@ -50,7 +59,11 @@ func (s *Server) officePolicy() string {
 	if s.office == nil || s.office.Public == nil {
 		return ""
 	}
-	origin := originOf(s.office.Public)
+	return officeHolderPolicy(originOf(s.office.Public))
+}
+
+// officeHolderPolicy is the policy of a page of the interface that holds the editor at origin.
+func officeHolderPolicy(origin string) string {
 	return "default-src 'self'; base-uri 'none'; form-action 'self' " + origin + "; frame-src " + origin +
 		"; frame-ancestors 'none'; object-src 'none'"
 }
@@ -76,10 +89,11 @@ func (s *Server) officeExtensions() []string {
 	return got
 }
 
-// openInOffice gives the editor page what it posts into the editor: the address, a token for this member and this
+// openInOffice gives the editor page what it posts into the editor: the address, a token for this person and this
 // file, and whether they may change it.
 //
 //	POST /api/places/{place}/items/{item}/office
+//	POST /s/guest/api/places/{place}/items/{item}/office
 //	200 {"editorUrl", "accessToken", "accessTokenTtl", "canWrite"}
 func (s *Server) openInOffice(w http.ResponseWriter, r *http.Request, c call) {
 	o, ok := s.officeOpen(w, r, c)
@@ -99,7 +113,7 @@ func (s *Server) openInOffice(w http.ResponseWriter, r *http.Request, c call) {
 // holds the editor needs.
 type officeOpening struct {
 	// editor is the editor's page for this kind of file, as its discovery document says: at the address members reach it
-	// at, which outsiders do not.
+	// at, or for an outsider at theirs, with their ticket.
 	editor string
 	// src is the address the editor calls back for the file (WOPISrc). It is the same whoever opens the file: that is
 	// what joins them in one session.
@@ -117,7 +131,7 @@ type officeOpening struct {
 //
 // It counts as one use of the link, or of the guest's invitations. This is the one place that does: a token is made once
 // for each page that opens the file, and the editor makes every later connection and call with that token, so connecting
-// again counts nothing. Refuse whoever is one too many before calling it.
+// again counts nothing. An outsider who is one too many, or whose file is too large for them, is refused before.
 func (s *Server) officeOpen(w http.ResponseWriter, r *http.Request, c call) (o officeOpening, ok bool) {
 	if c.item == nil || c.item.Folder || s.office == nil || s.office.Public == nil || s.office.WOPI == nil {
 		s.refuse(w, r, http.StatusNotFound, notHere)
@@ -131,13 +145,17 @@ func (s *Server) officeOpen(w http.ResponseWriter, r *http.Request, c call) (o o
 		s.refuse(w, r, http.StatusConflict, noEditor)
 		return officeOpening{}, false
 	}
-	o.expires = time.Now().Add(office.TokenLifetime)
-	claims := office.Claims{PlaceID: c.place.ID, ItemID: c.item.ID, Expires: o.expires}
+	if !s.officeHasRoom(w, r, c) {
+		return officeOpening{}, false
+	}
+	now := time.Now()
+	o.expires = now.Add(office.TokenLifetime)
+	claims := office.Claims{Lang: text.Of(r), PlaceID: c.place.ID, ItemID: c.item.ID, Expires: o.expires}
 	switch {
 	case c.link != nil:
-		claims.Kind, claims.ID, claims.Lang = office.Link, c.link.ID, text.Of(r)
+		claims.Kind, claims.ID = office.Link, c.link.ID
 	case c.guest != nil:
-		claims.Kind, claims.ID, claims.Lang = office.Guest, c.guest.ID, text.Of(r)
+		claims.Kind, claims.ID = office.Guest, c.guest.ID
 	default:
 		claims.Kind, claims.UserID = office.Member, c.member.UserID
 	}
@@ -145,6 +163,16 @@ func (s *Server) officeOpen(w http.ResponseWriter, r *http.Request, c call) (o o
 	if o.token, err = office.Issue(s.officeKey, claims); err != nil {
 		s.fail(w, r, err)
 		return officeOpening{}, false
+	}
+	if claims.Kind != office.Member {
+		ticket, err := office.Ticket(s.ticketKey, claims.Kind, claims.ID, now)
+		if err == nil {
+			o.editor, err = s.officeForOutsiders(o.editor, ticket)
+		}
+		if err != nil {
+			s.fail(w, r, err)
+			return officeOpening{}, false
+		}
 	}
 	o.src, o.canWrite = wopiSrc(s.office.WOPI, c.place.ID, c.item.ID), mayChange(c.person, c.access)
 	s.used(r, c)
@@ -222,9 +250,6 @@ func (s *Server) wopiOpen(w http.ResponseWriter, r *http.Request, ask wopiAsk) (
 		return wopiOpened{}, false
 	}
 	o := wopiOpened{lang: claims.Lang, again: func(ctx context.Context) (call, error) { return s.wopiDecide(ctx, claims, ask) }}
-	if claims.Kind == office.Member {
-		o.lang = text.Of(r)
-	}
 	if o.call, err = o.again(r.Context()); err != nil {
 		s.wopiFail(w, r, err)
 		return wopiOpened{}, false
@@ -284,9 +309,11 @@ func (s *Server) wopiDecide(ctx context.Context, claims office.Claims, ask wopiA
 		return call{}, drive.ErrNotAFile
 	}
 	c.place, c.item, c.action = &p, &it, ask.of(c)
-	if c.access, err = s.accessAt(ctx, p, idsOf(pathTo(it))); err != nil {
+	path := idsOf(pathTo(it))
+	if c.grants, err = s.drive.GrantsOn(ctx, p, path); err != nil {
 		return call{}, err
 	}
+	c.access = s.accessPlace(p, path, c.grants)
 	if !access.Decide(c.person, c.action, c.access) {
 		return call{}, errNoLongerMay
 	}
@@ -299,19 +326,18 @@ func (s *Server) officeTakesOutsiders() bool {
 	return slices.ContainsFunc(s.editors, func(e editor) bool { return e.name == officeName && s.takesOutsiders(e) })
 }
 
-// editorName is who the call is for, as the editor shows them to everyone who has the file open, and the id that tells
-// them from one another there. An outsider's name says that they are one, in the language they opened the file in. Their
-// id holds a bar, which no member's does (office.Issue). Everyone who came with one link has the one name and id.
-func (o wopiOpened) editorName() (id, name string) {
+// editorName is who the call is for, as the editor shows them to everyone who has the file open (shownName), and the id
+// that tells them from one another there. The editor tells the ids of all to all of them, so it is a made-up one
+// (office.PersonID), a member's too. Everyone who came with one link has the one id.
+func (s *Server) editorName(o wopiOpened) (id, name string) {
+	name = shownName(o.call, o.lang)
 	switch {
 	case o.link != nil:
-		return "link|" + strconv.FormatInt(o.link.ID, 10), visitorInEditor.In(o.lang)
+		return office.PersonID(s.personKey, office.Link, strconv.FormatInt(o.link.ID, 10)), name
 	case o.guest != nil:
-		return "guest|" + strconv.FormatInt(o.guest.ID, 10), guestInEditor.In(o.lang, o.guest.Address)
-	case o.member.DisplayName != "":
-		return o.member.UserID, o.member.DisplayName
+		return office.PersonID(s.personKey, office.Guest, strconv.FormatInt(o.guest.ID, 10)), name
 	}
-	return o.member.UserID, o.member.Email
+	return office.PersonID(s.personKey, office.Member, o.member.UserID), name
 }
 
 func wopiFileID(id string) (place, item int64, ok bool) {
@@ -346,9 +372,9 @@ func (s *Server) wopiCheckFileInfo(w http.ResponseWriter, r *http.Request) {
 	}
 	owner := "project"
 	if opened.place.Kind == index.MyFiles && opened.link == nil && opened.guest == nil {
-		owner = opened.place.Owner // an outsider is never told a member's user id
+		owner = office.PersonID(s.personKey, office.Member, opened.place.Owner)
 	}
-	id, name := opened.editorName()
+	id, name := s.editorName(opened)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"BaseFileName":            opened.item.Name,
 		"Size":                    opened.item.Size,

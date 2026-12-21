@@ -329,6 +329,14 @@ func (x *Index) SessionOf(ctx context.Context, hash []byte, now time.Time) (Gues
 	return g, time.UnixMilli(ends).UTC(), nil
 }
 
+// SignedIn says whether the guest has a session, in any browser, that has not ended at the time given.
+func (x *Index) SignedIn(ctx context.Context, guest int64, now time.Time) (bool, error) {
+	var is bool
+	err := x.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM guest_sessions WHERE guest_id = ? AND ends_at > ?)`,
+		guest, now.UnixMilli()).Scan(&is)
+	return is, err
+}
+
 // EndSession ends the session whose token's SHA-256 is hash, if there is one.
 func (x *Index) EndSession(ctx context.Context, hash []byte) error {
 	_, err := x.exec(ctx, "DELETE FROM guest_sessions WHERE token_hash = ?", hash)

@@ -153,6 +153,14 @@ func (r *Register) Enter(ctx context.Context, s Session) (*Entry, error) {
 	return e, nil
 }
 
+// Full is the reason that another session would not be let in now (ErrGuestFull, ErrLinkFull or ErrFull), or nil. It keeps
+// no place: for saying so before the person's editor is opened, and Enter decides.
+func (r *Register) Full(s Session) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.full(s)
+}
+
 // full says which limit another session would pass, if any. Call it with r.mu held.
 func (r *Register) full(s Session) error {
 	if s.Guest == 0 && s.Link == 0 {

@@ -172,6 +172,11 @@ func (d *Drive) SessionOf(ctx context.Context, token string) (index.Guest, time.
 	return d.index.SessionOf(ctx, tokenHash(token), d.now())
 }
 
+// SignedIn says whether the guest is signed in, in any browser.
+func (d *Drive) SignedIn(ctx context.Context, guest int64) (bool, error) {
+	return d.index.SignedIn(ctx, guest, d.Now())
+}
+
 // SignOut ends the session whose token is given.
 func (d *Drive) SignOut(ctx context.Context, token string) error {
 	return d.index.EndSession(ctx, tokenHash(token))

@@ -7,24 +7,27 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"log/slog"
 	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/neonjelly-co/superit-drive/internal/access"
 	"github.com/neonjelly-co/superit-drive/internal/index"
+	"github.com/neonjelly-co/superit-drive/internal/members"
 	"github.com/neonjelly-co/superit-drive/internal/office"
+	"github.com/neonjelly-co/superit-drive/internal/text"
 	"github.com/neonjelly-co/superit-drive/internal/transfers"
 )
 
-// An officeWorld is an editorWorld with Superit Office open to outsiders, as it will be. Offer.docx is in the folder
+// An officeWorld is an editorWorld with Superit Office open to outsiders, at office-guests.example.com. Offer.docx is in the folder
 // Clients, which the guest Anna may edit, the member Bence too, and which has a public link; Deep/Minutes.docx is further
 // down in it, and Private.docx beside it, in Réka's My files.
 type officeWorld struct {
@@ -59,26 +62,23 @@ func newOfficeWorld(t *testing.T) *officeWorld {
 	public, _ := url.Parse("https://office.example.com")
 	wopi, _ := url.Parse("http://superit-drive:8081")
 	disc, err := office.ParseDiscovery(strings.NewReader(`<wopi-discovery><net-zone name="external-https">
-		<app name="writer"><action name="edit" ext="docx" urlsrc="https://office.example.com/browser/cool.html?"/></app>
+		<app name="writer"><action name="edit" ext="docx" urlsrc="https://office.example.com/browser/0a1b2c3d4e/cool.html?"/></app>
 		</net-zone></wopi-discovery>`))
 	w.must(err)
-	w.s.office = &OfficeConfig{Public: public, WOPI: wopi, Discovery: fixedDiscovery{disc}}
+	inside, _ := url.Parse("http://superit-office:9980/hosting/discovery")
+	outside, _ := url.Parse("https://office-guests.example.com")
+	w.s.office = &OfficeConfig{Public: public, WOPI: wopi, Discovery: fixedDiscovery{disc}, Inside: inside, Outside: outside, Outsiders: true}
 	w.s.log = slog.New(slog.NewTextHandler(w.log, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	// The pages that will hold the editor for outsiders, as far as opening the file goes.
-	page := func(rw http.ResponseWriter, r *http.Request, c call) {
-		o, ok := w.s.officeOpen(rw, r, c)
-		if ok {
-			writeJSON(rw, http.StatusOK, map[string]any{"accessToken": o.token, "canWrite": o.canWrite, "editorUrl": o.src})
-		}
-	}
-	e := w.s.officeEditor()
-	e.outsiders = true
-	e.routes = append(e.routes,
-		route{pattern: "GET " + GuestPrefix + "/api/places/{place}/items/{item}/office", action: access.OpenAsGuest, guest: true, place: "place", item: "item", serve: page},
-		route{pattern: "GET " + PublicPrefix + "{token}/items/{item}/edit", action: access.OpenThroughLink, link: "token", item: "item", serve: page})
-	w.s.editors[0] = e
+	w.s.editors[0] = w.s.officeEditor()
 	w.h, w.wopi = w.s.Handler(), w.s.WOPIHandler()
 	return w
+}
+
+func (w *officeWorld) setMembers(who string) {
+	l := projectOf(w.t, who)
+	w.held.mu.Lock()
+	defer w.held.mu.Unlock()
+	w.held.l = l
 }
 
 type syncBuffer struct {
@@ -102,20 +102,44 @@ func (b *syncBuffer) String() string {
 func (w *officeWorld) opensOffice(who asker, it index.Item, headers ...string) officeOpen {
 	w.t.Helper()
 	if who == bence {
-		return openOffice(w.t, w.h, benceAsUser, w.place.ID, it.ID)
+		return openOffice(w.t, w.h, benceAsUser, w.place.ID, it.ID, headers...)
 	}
-	rec := w.get(who, w.officePage(who, it), headers...)
-	var out officeOpen
-	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != http.StatusOK {
+	rec := w.tryOffice(who, it, headers...)
+	if rec.Code != http.StatusOK {
 		w.t.Fatalf("opening %s: %d %s", it.Name, rec.Code, rec.Body)
 	}
-	return out
+	var out officeOpen
+	if who == anna {
+		w.must(json.Unmarshal(rec.Body.Bytes(), &out))
+		return out
+	}
+	m := visitorsForm.FindStringSubmatch(rec.Body.String())
+	if m == nil {
+		w.t.Fatalf("the visitor's page has no form: %s", rec.Body)
+	}
+	return officeOpen{EditorURL: html.UnescapeString(m[1]), AccessToken: html.UnescapeString(m[2])}
 }
 
-func (w *officeWorld) officePage(who asker, it index.Item) string {
-	if who == anna {
-		return fmt.Sprintf("%s/api/places/%d/items/%d/office", GuestPrefix, w.place.ID, it.ID)
+var visitorsForm = regexp.MustCompile(`(?s)<form id="open" method="post" action="([^"]*)".*name="access_token" value="([^"]*)"`)
+
+// tryOffice is what the Drive answers a guest's page, or a visitor, that opens the file.
+func (w *officeWorld) tryOffice(who asker, it index.Item, headers ...string) *httptest.ResponseRecorder {
+	if who == visitor {
+		return w.get(who, w.officePage(it), headers...)
 	}
+	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("%s/api/places/%d/items/%d/office", GuestPrefix, w.place.ID, it.ID), nil)
+	req.AddCookie(&http.Cookie{Name: w.s.guestCookie(), Value: w.session})
+	req.Header.Set("Origin", "https://files.example.com")
+	for i := 0; i < len(headers); i += 2 {
+		req.Header.Set(headers[i], headers[i+1])
+	}
+	rec := httptest.NewRecorder()
+	w.h.ServeHTTP(rec, req)
+	return rec
+}
+
+// officePage is a visitor's page for the file.
+func (w *officeWorld) officePage(it index.Item) string {
 	return fmt.Sprintf("%s%s/items/%d/edit", PublicPrefix, w.token, it.ID)
 }
 
@@ -233,7 +257,7 @@ func TestWhatEachPersonMayDoInOffice(t *testing.T) {
 		{name: "a visitor with an upload-only link", reads: no, saves: no, renames: no, token: func(w *officeWorld) string {
 			_, err := w.x.SetLinkKind(context.Background(), w.place.ID, w.folder.ID, index.UploadLink, "u-reka", false)
 			w.must(err)
-			if rec := w.get(visitor, w.officePage(visitor, w.offer)); rec.Code != http.StatusNotFound {
+			if rec := w.tryOffice(visitor, w.offer); rec.Code != http.StatusNotFound {
 				w.t.Errorf("an upload-only link opened a file: %d", rec.Code)
 			}
 			return w.signed(office.Claims{Kind: office.Link, ID: w.link.ID, ItemID: w.offer.ID})
@@ -324,12 +348,7 @@ func TestAnOutsidersTokenIsWorthTheirAccessNow(t *testing.T) {
 		w.link, err = w.x.LinkOn(ctx, w.folder.ID)
 		w.must(err)
 	}
-	project := func(w *officeWorld, who string) {
-		l := projectOf(w.t, who)
-		w.held.mu.Lock()
-		defer w.held.mu.Unlock()
-		w.held.l = l
-	}
+	project := func(w *officeWorld, who string) { w.setMembers(who) }
 	for name, c := range map[string]struct {
 		before, change func(*officeWorld)
 		guest, link    may
@@ -430,13 +449,13 @@ func TestATokenOpensNothingOutsideWhatWasShared(t *testing.T) {
 	w := newOfficeWorld(t)
 	for _, who := range []asker{anna, visitor} {
 		w.answered("deep in the folder", wopiGet, w.minutes, w.opensOffice(who, w.minutes).AccessToken, 200)
-		if rec := w.get(who, w.officePage(who, w.private)); rec.Code != http.StatusNotFound {
+		if rec := w.tryOffice(who, w.private); rec.Code != http.StatusNotFound {
 			t.Errorf("a file beside the folder was opened: %d", rec.Code)
 		}
-		if rec := w.get(who, w.officePage(who, w.folder)); rec.Code != http.StatusNotFound {
+		if rec := w.tryOffice(who, w.folder); rec.Code != http.StatusNotFound {
 			t.Errorf("a folder was opened: %d", rec.Code)
 		}
-		if rec := w.get(who, w.officePage(who, w.sketch)); rec.Code != http.StatusConflict {
+		if rec := w.tryOffice(who, w.sketch); rec.Code != http.StatusConflict {
 			t.Errorf("a file Superit Office does not open was opened: %d", rec.Code)
 		}
 	}
@@ -611,26 +630,70 @@ func TestAnOutsidersFileWaitsInTheOutsidersLine(t *testing.T) {
 	}
 }
 
-// What the editor shows everyone who has the file open says who comes from outside, in the language each opened it in,
-// and tells an outsider no member's user id.
+// What the editor is told of whoever opens a file, and shows everyone who has it open: a name that is never an email
+// address, in the language each opened it in, and an id that is made up. No answer about the file holds an address, a
+// member's user id or a number of the index in any of its fields.
 func TestNamesInTheEditor(t *testing.T) {
 	w := newOfficeWorld(t)
+	named := func(name string) string {
+		b, err := json.Marshal(name)
+		w.must(err)
+		return strings.Replace(benceToo, `"Bence"`, string(b), 1)
+	}
+	ids := map[string]asker{}
 	for _, c := range []struct {
-		who                     asker
-		lang, id, name, ownerID string
+		who          asker
+		member, lang string
+		name         string
 	}{
-		{bence, "", "u-bence", "Bence", "u-reka"},
-		{anna, "en", "guest|1", "anna@client.example (guest)", "project"},
-		{anna, "hu-HU,hu;q=0.9,en;q=0.5", "guest|1", "anna@client.example (vendég)", "project"},
-		{visitor, "en", "link|1", "Visitor through a link", "project"},
-		{visitor, "hu", "link|1", "Látogató linken keresztül", "project"},
+		{bence, "Bence", "en", "Bence"},
+		{bence, " Bence Kiss ", "hu", "Bence Kiss"},
+		{bence, "Bence @ sales", "en", "Bence @ sales"},
+		{bence, "bence@example.com", "en", "Member"},
+		{bence, "other@example.org", "hu", "Tag"},
+		{bence, "Bence <bence@example.com>", "en", "Member"},
+		{bence, "Bence (bence@example.com)", "en", "Member"},
+		{anna, "", "en", "Guest"},
+		{anna, "", "hu-HU,hu;q=0.9,en;q=0.5", "Vendég"},
+		{visitor, "", "en", "Visitor through a link"},
+		{visitor, "", "hu", "Látogató linken keresztül"},
 	} {
-		token := w.opensOffice(c.who, w.offer, "Accept-Language", c.lang).AccessToken
-		var got struct{ UserID, UserFriendlyName, OwnerID string }
-		w.must(json.Unmarshal(w.answered(c.name, wopiInfo, w.offer, token, 200).Body.Bytes(), &got))
-		if got.UserID != c.id || got.UserFriendlyName != c.name || got.OwnerID != c.ownerID {
-			t.Errorf("in %q the editor shows %+v, want %+v", c.lang, got, c)
+		if c.who == bence {
+			w.setMembers(everybody + named(c.member))
 		}
+		token := w.opensOffice(c.who, w.offer, "Accept-Language", c.lang).AccessToken
+		rec := w.answered(c.name, wopiInfo, w.offer, token, 200)
+		var all map[string]any
+		w.must(json.Unmarshal(rec.Body.Bytes(), &all))
+		if all["UserFriendlyName"] != c.name {
+			t.Errorf("a person called %q is shown in %q as %q, want %q", c.member, c.lang, all["UserFriendlyName"], c.name)
+		}
+		for field, v := range all {
+			said := fmt.Sprint(v)
+			for _, private := range []string{"example.com", "example.org", "client.example", "u-bence", "u-reka", "anna", "guest|", "link|", w.token} {
+				if field != "PostMessageOrigin" && strings.Contains(strings.ToLower(said), private) {
+					t.Errorf("%s holds %q: %q", field, private, said)
+				}
+			}
+		}
+		id, _ := all["UserId"].(string)
+		if !regexp.MustCompile(`^[0-9a-f]{32}$`).MatchString(id) {
+			t.Errorf("the id is %q", id)
+		}
+		if other, known := ids[id]; known && other != c.who {
+			t.Errorf("two people have the id %s", id)
+		}
+		ids[id] = c.who
+	}
+	if len(ids) != 3 { // the same person, the same id, whatever they are called
+		t.Errorf("three people have %d ids", len(ids))
+	}
+	// The owner's id, for a member, is the one they have themselves when they open the file.
+	var owner, asked struct{ UserID, OwnerID string }
+	w.must(json.Unmarshal(w.answered("the owner", wopiInfo, w.offer, openOffice(t, w.h, "u-reka", w.place.ID, w.offer.ID).AccessToken, 200).Body.Bytes(), &owner))
+	w.must(json.Unmarshal(w.answered("a member", wopiInfo, w.offer, w.opensOffice(bence, w.offer).AccessToken, 200).Body.Bytes(), &asked))
+	if owner.UserID != asked.OwnerID || owner.UserID != owner.OwnerID || owner.UserID == asked.UserID {
+		t.Errorf("the owner is %+v, and for a member %+v", owner, asked)
 	}
 	// Why a name is not taken is said in the guest's language too.
 	op := wopiNaming
@@ -642,6 +705,22 @@ func TestNamesInTheEditor(t *testing.T) {
 	// A guest's names are held to what an outsider may call a file: "+ICo-" is U+202A, which turns the direction of text.
 	op.headers["X-WOPI-RequestedName"] = "Invoice+ICo-"
 	w.answered("a name that turns the text", op, w.offer, w.opensOffice(anna, w.offer).AccessToken, http.StatusPreconditionRequired)
+}
+
+func TestShownName(t *testing.T) {
+	for name, want := range map[string]string{
+		"": "Member", " \t ": "Member", "Réka": "Réka", " Réka Nagy ": "Réka Nagy", "reka@example.com": "Member", " reka@example.com ": "Member",
+		"Réka <reka@example.com>": "Member", "Réka, reka@example.com.": "Member", `"reka@example.com"`: "Member", "<reka@example.com>": "Member",
+		"@reka": "@reka", "Réka @ Sales": "Réka @ Sales", "Réka@": "Réka@",
+	} {
+		c := call{member: members.Member{UserID: "u-reka", Email: "reka@example.com", DisplayName: name}}
+		if got := shownName(c, text.English); got != want {
+			t.Errorf("%q is shown as %q, want %q", name, got, want)
+		}
+	}
+	if got := shownName(call{}, text.Hungarian); got != "Tag" {
+		t.Errorf("nobody's name is shown as %q", got)
+	}
 }
 
 // Opening a file is one use of the link, or of the invitation. What the editor asks for after that is none, nor is
@@ -676,9 +755,9 @@ func TestOpeningAFileInOfficeIsOneUse(t *testing.T) {
 		}
 	}
 	// Refused, or only asked about, it is no use.
-	w.get(visitor, w.officePage(visitor, w.private))
-	w.get(visitor, w.officePage(visitor, w.sketch))
-	req := httptest.NewRequest(http.MethodHead, w.officePage(visitor, w.offer), nil)
+	w.tryOffice(visitor, w.private)
+	w.tryOffice(visitor, w.sketch)
+	req := httptest.NewRequest(http.MethodHead, w.officePage(w.offer), nil)
 	w.h.ServeHTTP(httptest.NewRecorder(), req)
 	if link, _ := uses(); link != 2 {
 		t.Fatalf("the link has %d uses", link)
@@ -714,8 +793,8 @@ func TestNoSecretInTheLogOrAnAnswer(t *testing.T) {
 	try()
 	w.must(w.x.Close())
 	try()
-	w.get(visitor, w.officePage(visitor, w.offer))
-	w.get(anna, w.officePage(anna, w.offer))
+	w.tryOffice(visitor, w.offer)
+	w.tryOffice(anna, w.offer)
 	log := w.log.String()
 	for _, line := range []string{"an office request failed", "refused a change that did not come", "a request failed"} {
 		if !strings.Contains(log, line) {
@@ -735,20 +814,52 @@ func TestNoSecretInTheLogOrAnAnswer(t *testing.T) {
 	}
 }
 
-// Until Superit Office takes outsiders, a token for one does nothing, though DRIVE_OUTSIDE_EDITORS is on.
-func TestOfficeTakesNoOutsidersYet(t *testing.T) {
-	w := newOfficeWorld(t)
-	w.s.editors[0] = w.s.officeEditor()
-	for _, c := range []office.Claims{{Kind: office.Guest, ID: w.guest.ID}, {Kind: office.Link, ID: w.link.ID}} {
-		c.ItemID = w.offer.ID
-		for _, op := range []wopiOp{wopiInfo, wopiGet, wopiPut, wopiNaming} {
-			w.answered(string(c.Kind), op, w.offer, w.signed(c), 404)
-		}
-	}
-	w.answered("a member", wopiPut, w.offer, w.opensOffice(bence, w.offer).AccessToken, 200)
-	for _, rt := range w.s.editors[0].routes {
-		if rt.guest || rt.link != "" {
-			t.Errorf("Superit Office has the outsiders' route %s", rt.pattern)
-		}
+// Superit Office takes outsiders only where it has an address for them, and is said to: otherwise nothing of it is there
+// for them, and a token for one does nothing.
+func TestOfficeTakesNoOutsidersWithoutAnAddressForThem(t *testing.T) {
+	for name, without := range map[string]func(*officeWorld){
+		"without an address":        func(w *officeWorld) { w.s.office.Outside = nil },
+		"not yet switched on":       func(w *officeWorld) { w.s.office.Outsiders = false },
+		"DRIVE_OUTSIDE_EDITORS off": func(w *officeWorld) { w.s.outsideEditors = false },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newOfficeWorld(t)
+			guests := w.opensOffice(anna, w.offer).EditorURL
+			without(w)
+			w.s.editors[0] = w.s.officeEditor()
+			w.h = w.s.Handler()
+			for _, c := range []office.Claims{{Kind: office.Guest, ID: w.guest.ID}, {Kind: office.Link, ID: w.link.ID}} {
+				c.ItemID = w.offer.ID
+				for _, op := range []wopiOp{wopiInfo, wopiGet, wopiPut, wopiNaming} {
+					w.answered(string(c.Kind), op, w.offer, w.signed(c), 404)
+				}
+			}
+			w.answered("a member", wopiPut, w.offer, w.opensOffice(bence, w.offer).AccessToken, 200)
+			for _, who := range []asker{anna, visitor} {
+				if rec := w.tryOffice(who, w.offer); rec.Code != 404 {
+					t.Errorf("opening the file: %d %s", rec.Code, rec.Body)
+				}
+			}
+			if rec := w.get(visitor, fmt.Sprintf("%s%s/items/%d", PublicPrefix, w.token, w.offer.ID)); rec.Code != 200 || strings.Contains(rec.Body.String(), "/edit") {
+				t.Errorf("a visitor's page offers the editor: %d %s", rec.Code, rec.Body)
+			}
+			if rec := w.get(anna, GuestPrefix+"/api/editors"); rec.Code != 200 || strings.Contains(rec.Body.String(), "office") {
+				t.Errorf("the guests' interface is offered the editor: %d %s", rec.Code, rec.Body)
+			}
+			for _, rt := range w.s.editorRoutes() {
+				if rt.office != 0 || strings.HasSuffix(rt.pattern, "/edit") && (rt.guest || rt.link != "") {
+					t.Errorf("Superit Office has the outsiders' route %s", rt.pattern)
+				}
+			}
+			at := strings.Replace(guests, "cool.html", "bundle.js", 1)
+			for _, host := range []string{"office-guests.example.com", "files.example.com"} {
+				req := httptest.NewRequest(http.MethodGet, at, nil)
+				req.Host = host
+				rec := httptest.NewRecorder()
+				if w.h.ServeHTTP(rec, req); rec.Code != 404 {
+					t.Errorf("the editor's file at %s: %d", host, rec.Code)
+				}
+			}
+		})
 	}
 }
