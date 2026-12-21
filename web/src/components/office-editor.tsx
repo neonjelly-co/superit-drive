@@ -7,8 +7,8 @@ import { t } from "../i18n";
 /**
  * The editor page: the editor fills the screen, and its own title bar shows the file's name (where it can be renamed)
  * and the close button. The token is posted into the editor's frame, never put in the address. Closing the editor goes
- * back to the folder the person came from. A session
- * that the Drive has ended for good loads the page again, which opens the file anew or says why not.
+ * back to the folder the person came from. A session that the Drive has ended for good loads the page again, which opens
+ * the file anew or says why not.
  */
 export function OfficeEditor({ placeId, itemId }: { placeId: number; itemId: number }) {
 	const session = useQuery({
@@ -18,6 +18,11 @@ export function OfficeEditor({ placeId, itemId }: { placeId: number; itemId: num
 	});
 	const form = useRef<HTMLFormElement>(null);
 	const posted = useRef(false);
+	const stepsAtFirst = useRef(0);
+
+	useEffect(() => {
+		stepsAtFirst.current = window.history.length;
+	}, []);
 
 	useEffect(() => {
 		if (!session.data || posted.current) return;
@@ -32,7 +37,7 @@ export function OfficeEditor({ placeId, itemId }: { placeId: number; itemId: num
 			if (event.origin !== origin) return;
 			const data = typeof event.data === "string" ? parse(event.data) : event.data;
 			const id = data && typeof data === "object" && "MessageId" in data ? String(data.MessageId) : "";
-			if (id === "UI_Close" || event.data === "UI_Close") back();
+			if (id === "UI_Close" || event.data === "UI_Close") back(stepsAtFirst.current);
 			if (id === "Session_Closed" && reasonOf(data) === "OwnerTermination") window.location.reload();
 		};
 		window.addEventListener("message", onMessage);
@@ -84,7 +89,7 @@ function NotOpened({ error, placeId, itemId, again }: { error: Error; placeId: n
 						{t.common.tryAgain}
 					</button>
 				)}
-				<button type="button" onClick={back} className={`${action} border-border bg-card hover:bg-muted`}>
+				<button type="button" onClick={() => back(window.history.length)} className={`${action} border-border bg-card hover:bg-muted`}>
 					{t.office.back}
 				</button>
 			</div>
@@ -116,7 +121,16 @@ function reasonOf(message: object): unknown {
 	return values && typeof values === "object" && "Reason" in values ? values.Reason : undefined;
 }
 
-function back() {
-	if (window.history.length > 1) window.history.back();
-	else window.location.assign(`${pagesRoot()}/`);
+/**
+ * Back to where the person came from. On a small screen the editor adds steps of its own to the history, so a step back
+ * would stay in the editor: then it is the page they came from by its address.
+ */
+function back(stepsAtFirst: number) {
+	if (window.history.length > 1 && window.history.length === stepsAtFirst) window.history.back();
+	else window.location.replace(cameFrom(document.referrer, window.location, pagesRoot()));
+}
+
+/** The page the person came from, when it is another of these pages, or else the first of them. */
+export function cameFrom(referrer: string, here: { origin: string; href: string }, root: string): string {
+	return referrer.startsWith(`${here.origin}${root}/`) && referrer !== here.href ? referrer : `${root}/`;
 }

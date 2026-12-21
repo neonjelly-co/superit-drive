@@ -68,8 +68,8 @@ With that setting empty, or `DRIVE_OUTSIDE_EDITORS` off, nothing of it is there:
 
 **What they can do.** It is the same on a phone, where the editor has a screen of its own for small windows.
 
-- **A guest** has Open for the files the editor takes, wherever they see them, and changes them there if they are an editor
-  of the file. Where they may upload, they also have New (Document, Spreadsheet, Presentation). A new file is an upload of
+- **A guest** opens the files the editor takes by their names, wherever they see them, and changes them there if they are
+  an editor of the file. Where they may upload, they also have New (Document, Spreadsheet, Presentation). A new file is an upload of
   theirs like any other: the same names and limits, labelled with their address, and counted as a use of their invitation.
   The blank files are at `/s/guest/templates/`, for a guest who is signed in.
 - **A visitor with a view link** has Open beside Download, for a file at any depth in the linked folder. They read, search,
