@@ -210,7 +210,7 @@ func (x *Index) EntriesIn(ctx context.Context, placeID, folderID int64, limit in
 // RenameAct gives a hand-over under way another folder name in the receiver's top folder: the one it had was taken on
 // the storage before the files moved there.
 func (x *Index) RenameAct(ctx context.Context, id int64, toName string) error {
-	res, err := x.db.ExecContext(ctx, "UPDATE held_acts SET to_name = ? WHERE id = ? AND act = ? AND done_at IS NULL", toName, id, HandOver)
+	res, err := x.exec(ctx, "UPDATE held_acts SET to_name = ? WHERE id = ? AND act = ? AND done_at IS NULL", toName, id, HandOver)
 	if err != nil {
 		return err
 	}

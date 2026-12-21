@@ -196,7 +196,7 @@ func (x *Index) TrashedBefore(ctx context.Context, before time.Time) ([]TrashIte
 
 // RemoveFromTrash removes an item of the trash from the index for good, with everything in it.
 func (x *Index) RemoveFromTrash(ctx context.Context, placeID, id int64) error {
-	_, err := x.db.ExecContext(ctx, "DELETE FROM items WHERE id = ? AND place_id = ? AND trashed_at IS NOT NULL", id, placeID)
+	_, err := x.exec(ctx, "DELETE FROM items WHERE id = ? AND place_id = ? AND trashed_at IS NOT NULL", id, placeID)
 	return err
 }
 

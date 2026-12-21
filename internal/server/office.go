@@ -23,7 +23,37 @@ import (
 // officeMost is the most a save from the editor may be. A larger one is refused before any of it is read.
 const officeMost = 512 << 20
 
-// officeStatus says whether editing in the browser is available, and which extensions open.
+// officeEditor is Superit Office in the list of editors (editors.go). It takes no outsiders yet.
+func (s *Server) officeEditor() editor {
+	return editor{
+		name:       "office",
+		page:       "edit",
+		extensions: s.officeExtensions,
+		routes: []route{
+			// The editor page. The place and the file are query values (`?place=&item=`), not parts of the path: the
+			// interface's files are addressed relative to the page (`./assets/…`), and a path with more parts would send
+			// the browser looking for them under /edit/. The file it opens is decided by the API, so the route names no
+			// place.
+			{pattern: "GET /edit", action: access.Enter, policy: s.officePolicy(), serve: s.serveInterface},
+			{pattern: "GET /api/office", action: access.Enter, serve: s.officeStatus},
+			{pattern: "POST /api/places/{place}/items/{item}/office", action: access.Download, place: "place", item: "item", serve: s.openInOffice},
+		},
+	}
+}
+
+// officePolicy is the editor page's policy: the members' policy, and Collabora may be framed and posted to. Without an
+// office editor it is "", for the members' own.
+func (s *Server) officePolicy() string {
+	if s.office == nil || s.office.Public == nil {
+		return ""
+	}
+	origin := originOf(s.office.Public)
+	return "default-src 'self'; base-uri 'none'; form-action 'self' " + origin + "; frame-src " + origin +
+		"; frame-ancestors 'none'; object-src 'none'"
+}
+
+// officeStatus says whether editing documents in the browser is available, and which extensions open. The interface
+// asks for every editor at once (editorList); this one is for whoever runs the Drive, to see that Collabora was found.
 //
 //	GET /api/office
 //	200 {"available": true, "extensions": ["docx", ...]}

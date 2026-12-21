@@ -396,7 +396,7 @@ func (x *Index) TrashMissing(ctx context.Context, placeID int64, before time.Tim
 // MarkTrashMissing marks an item of the place's trash as missing from the storage at the time given: its entry no
 // longer holds it. It is hidden from the trash from then on, and dropped when a later look confirms it (ReconcileTrash).
 func (x *Index) MarkTrashMissing(ctx context.Context, placeID, id int64, at time.Time) error {
-	_, err := x.db.ExecContext(ctx, `
+	_, err := x.exec(ctx, `
 		UPDATE items SET missing_at = ? WHERE id = ? AND place_id = ? AND trashed_at IS NOT NULL AND missing_at IS NULL`,
 		at.UnixMilli(), id, placeID)
 	return err
@@ -512,10 +512,10 @@ func (x *Index) State(ctx context.Context, key string) (value string, ok bool, e
 // SetState keeps value under key; an empty value keeps nothing there.
 func (x *Index) SetState(ctx context.Context, key, value string) error {
 	if value == "" {
-		_, err := x.db.ExecContext(ctx, "DELETE FROM drive_state WHERE key = ?", key)
+		_, err := x.exec(ctx, "DELETE FROM drive_state WHERE key = ?", key)
 		return err
 	}
-	_, err := x.db.ExecContext(ctx, `
+	_, err := x.exec(ctx, `
 		INSERT INTO drive_state (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`, key, value)
 	return err
 }
@@ -572,7 +572,7 @@ func (x *Index) ExactlyAs(ctx context.Context, placeID int64, s Seen, limit int)
 // AddStorageID keeps id as the id of the storage the index belongs to, unless it keeps one already, and returns the one
 // it keeps.
 func (x *Index) AddStorageID(ctx context.Context, id string) (string, error) {
-	if _, err := x.db.ExecContext(ctx, "INSERT INTO drive_state (key, value) VALUES ('storage_id', ?) ON CONFLICT DO NOTHING", id); err != nil {
+	if _, err := x.exec(ctx, "INSERT INTO drive_state (key, value) VALUES ('storage_id', ?) ON CONFLICT DO NOTHING", id); err != nil {
 		return "", err
 	}
 	kept, _, err := x.State(ctx, "storage_id")

@@ -74,6 +74,11 @@ func (s *Server) guardVisitor(w http.ResponseWriter, r *http.Request, rt route) 
 		s.refuse(w, r, http.StatusMethodNotAllowed, onlyReading)
 		return
 	}
+	if opensWebSocket(r) && !s.fromOwnPage(r) {
+		s.logRefusedChange(r)
+		s.refuse(w, r, http.StatusForbidden, refusedOrigin)
+		return
+	}
 	leave, ok := s.visitors.enter(r.Context())
 	if !ok {
 		if r.Context().Err() == nil {
@@ -99,12 +104,12 @@ func (s *Server) guardVisitor(w http.ResponseWriter, r *http.Request, rt route) 
 		s.refuse(held, r, http.StatusNotFound, notHere)
 		return
 	}
-	if rt.action == access.DownloadThroughLink || rt.action == access.UploadThroughLink {
-		leave() // it waits for its transfer slot in the outsiders' own line, which bounds them by itself
-		rt.serve(w, r, c)
+	if rt.action == access.DownloadThroughLink || rt.action == access.UploadThroughLink || rt.long {
+		leave() // it waits for its transfer slot in the outsiders' own line, which bounds them by itself (or see route.long)
+		rt.answer(w, r, c)
 		return
 	}
-	rt.serve(held, r, c)
+	rt.answer(held, r, c)
 }
 
 // throughLink finds, for a visitor, the link their address names (whatever the token is: see drive.LinkByToken), the
@@ -192,9 +197,9 @@ func (s *Server) used(r *http.Request, c call) {
 }
 
 // visitorPage is the page of what a link is on, or of a folder inside it: who shared it, its name, and, for a folder,
-// "Download all as zip" and what is in it (folders open their own page; files open, when their kind does, and
-// download); for a file, Open and Download. Above a folder inside it are the folders from the link's item down: never
-// anything above the link's item.
+// "Download all as zip" and what is in it (folders open their own page; files open, in an editor that takes visitors or
+// in the browser when their kind does, and download); for a file, Open and Download. Above a folder inside it are the
+// folders from the link's item down: never anything above the link's item.
 //
 // Through an upload-only link, the link's own page is the place to send files in (sendInPage): nothing of what is in the
 // folder.
@@ -224,6 +229,17 @@ func (s *Server) visitorPage(w http.ResponseWriter, r *http.Request, c call) {
 		}
 		return keep(PublicPrefix + token + "/items/" + strconv.FormatInt(id, 10))
 	}
+	// Where a file opens: a plain link, so that the page needs no script. "" for one that only downloads.
+	open := func(it index.Item) string {
+		at := PublicPrefix + token + "/items/" + strconv.FormatInt(it.ID, 10)
+		if e, ok := s.editorFor(it.Name, true); ok {
+			return keep(at + "/" + e.page)
+		}
+		if opensInTheBrowser(it.Name) {
+			return keep(at + "/open")
+		}
+		return ""
+	}
 	v := visitorView{Name: c.item.Name, By: s.sharer(*c.link, l), Folder: c.item.Folder}
 	for _, f := range path[at : len(path)-1] {
 		v.Crumbs = append(v.Crumbs, visitorLink{Name: f.Name, Href: here(f.ID)})
@@ -250,9 +266,7 @@ func (s *Server) visitorPage(w http.ResponseWriter, r *http.Request, c call) {
 			if !it.Folder {
 				row.Size = text.Size(l, it.Size)
 				row.Href = keep(PublicPrefix + token + "/items/" + strconv.FormatInt(it.ID, 10) + "/download")
-				if opensInTheBrowser(it.Name) {
-					row.Open = keep(PublicPrefix + token + "/items/" + strconv.FormatInt(it.ID, 10) + "/open")
-				}
+				row.Open = open(it)
 			}
 			v.Items = append(v.Items, row)
 		}
@@ -262,9 +276,7 @@ func (s *Server) visitorPage(w http.ResponseWriter, r *http.Request, c call) {
 	} else {
 		v.Size = text.Size(l, c.item.Size)
 		v.Download = keep(PublicPrefix + token + "/items/" + strconv.FormatInt(c.item.ID, 10) + "/download")
-		if opensInTheBrowser(c.item.Name) {
-			v.Open = keep(PublicPrefix + token + "/items/" + strconv.FormatInt(c.item.ID, 10) + "/open")
-		}
+		v.Open = open(*c.item)
 	}
 	s.renderVisitor(w, r, http.StatusOK, v)
 	s.used(r, c)

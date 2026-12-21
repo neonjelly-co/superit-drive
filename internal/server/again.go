@@ -9,6 +9,7 @@ import (
 
 	"github.com/neonjelly-co/superit-drive/internal/access"
 	"github.com/neonjelly-co/superit-drive/internal/index"
+	"github.com/neonjelly-co/superit-drive/internal/members"
 )
 
 // Deciding again. guard decides on a request when it comes; a transfer goes on long after: a download or a zip waits
@@ -59,6 +60,9 @@ func (s *Server) again(ctx context.Context, r *http.Request, c call) (call, erro
 		m, ok := s.members.Current().Lookup(c.member.UserID)
 		if !ok {
 			return call{}, errNoLongerMay
+		}
+		if c.member.Role == members.RoleMember {
+			m.Role = members.RoleMember // the proxy or the list said so when they asked (identify)
 		}
 		now.member, now.person = m, personOf(m)
 	}

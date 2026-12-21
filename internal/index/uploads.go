@@ -50,7 +50,7 @@ func scanUpload(row interface{ Scan(...any) error }) (Upload, error) {
 // has most uploads in progress, in every place together: then it is ErrTooManyUploads, and nothing is recorded. Counting
 // and recording are one statement, so uploads started at once never pass the limit together.
 func (x *Index) AddUpload(ctx context.Context, u Upload, most int) error {
-	res, err := x.db.ExecContext(ctx, `
+	res, err := x.exec(ctx, `
 		INSERT INTO uploads (id, place_id, folder_id, member, guest_id, name, size, started_at, touched_at)
 		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
 		WHERE (SELECT COUNT(*) FROM uploads WHERE member = ? AND IFNULL(guest_id, 0) = ?) < ?`,
@@ -84,13 +84,13 @@ func (x *Index) UploadOf(ctx context.Context, placeID int64, id, member string, 
 
 // TouchUpload records that a part of the upload arrived at the time given.
 func (x *Index) TouchUpload(ctx context.Context, id string, at time.Time) error {
-	_, err := x.db.ExecContext(ctx, "UPDATE uploads SET touched_at = ? WHERE id = ?", at.UnixMilli(), id)
+	_, err := x.exec(ctx, "UPDATE uploads SET touched_at = ? WHERE id = ?", at.UnixMilli(), id)
 	return err
 }
 
 // RemoveUpload forgets an upload: it finished, was cancelled, or was abandoned.
 func (x *Index) RemoveUpload(ctx context.Context, id string) error {
-	_, err := x.db.ExecContext(ctx, "DELETE FROM uploads WHERE id = ?", id)
+	_, err := x.exec(ctx, "DELETE FROM uploads WHERE id = ?", id)
 	return err
 }
 

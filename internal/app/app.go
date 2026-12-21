@@ -126,7 +126,20 @@ func Run(ctx context.Context, getenv func(string) string, version string, log *s
 		Interface:    web.Interface(),
 		Log:          log,
 		Office:       officeConfig,
+
+		OutsideEditors: s.OutsideEditors,
+		Drawings:       s.Drawings,
 	})
+
+	// Ends what people have open in an editor when they may no longer: soon after access or the member list changes, and
+	// when an end date comes.
+	sessionsCtx, stopSessions := context.WithCancel(ctx)
+	sessionsDone := make(chan struct{})
+	go func() {
+		defer close(sessionsDone)
+		srv.KeepSessions(sessionsCtx)
+	}()
+	defer func() { stopSessions(); <-sessionsDone }() // before the index closes
 
 	// Sends guests the codes they ask for, one at a time, in the background: the page that asks answers at once, the same
 	// way for every address.

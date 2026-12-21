@@ -112,14 +112,14 @@ func (s *Server) guardGuest(w http.ResponseWriter, r *http.Request, rt route) {
 		return
 	}
 	switch {
-	case rt.action == access.DownloadAsGuest || rt.action == access.UploadAsGuest:
-		leave() // it waits for its transfer slot in the outsiders' own line, which bounds them by itself
+	case rt.action == access.DownloadAsGuest || rt.action == access.UploadAsGuest || rt.long:
+		leave() // it waits for its transfer slot in the outsiders' own line, which bounds them by itself (or see route.long)
 		w = real
 	case rt.action == access.SignInAsGuest && (r.Method == http.MethodGet || r.Method == http.MethodHead):
 		leave() // the guests' page and the interface's files: the Drive's own bytes, which need nothing of it to send
 		w = real
 	}
-	rt.serve(w, r, c)
+	rt.answer(w, r, c)
 }
 
 // guestSession is the guest whose session the request's cookie names: nil for none, and stale when a cookie was sent
@@ -394,6 +394,7 @@ func (s *Server) signOut(w http.ResponseWriter, r *http.Request, _ call) {
 			s.fail(w, r, err)
 			return
 		}
+		s.sessions.Again() // what they have open in this browser ends: the index does not count sign-ins as access
 	}
 	s.clearGuestCookie(w)
 	w.Header().Set("Cache-Control", "no-store")
@@ -414,11 +415,12 @@ type guestItemJSON struct {
 	Can []access.Action `json:"can"`
 }
 
-// guestCan is every action the guest may do at where, in the order access.AsAGuestAtAnItem lists them.
+// guestCan is every action the guest may do at where, in the order access.AsAGuestAtAnItem lists them; without
+// access.OpenAsGuest, which says nothing that access.DownloadAsGuest does not.
 func guestCan(who access.Person, where *access.Place) []access.Action {
 	out := []access.Action{}
 	for _, a := range access.AsAGuestAtAnItem {
-		if access.Decide(who, a, where) {
+		if a != access.OpenAsGuest && access.Decide(who, a, where) {
 			out = append(out, a)
 		}
 	}

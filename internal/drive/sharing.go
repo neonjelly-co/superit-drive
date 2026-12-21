@@ -10,6 +10,13 @@ import (
 // Access given on places and items, as the index holds it. The access package decides what it is worth; these only
 // read and change it.
 
+// Written gives a value soon after something was written to the index (index.Written), and AccessChanges is how many
+// changes to who may reach what it has counted: together they tell that access changed, whoever changed it and however.
+func (d *Drive) Written() <-chan struct{} { return d.index.Written() }
+
+// AccessChanges is how many changes to who may reach what the index has counted: see Written.
+func (d *Drive) AccessChanges(ctx context.Context) (int64, error) { return d.index.AccessChanges(ctx) }
+
 // GrantsOn returns what was given on the place's top folder and on the items given by id: for an item, the folders
 // above it and the item itself.
 func (d *Drive) GrantsOn(ctx context.Context, p index.Place, items []int64) ([]index.Grant, error) {

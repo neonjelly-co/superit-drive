@@ -50,7 +50,7 @@ func (x *Index) AddSharedFolder(ctx context.Context, name, folder, manager strin
 // DeleteSharedFolder records that a shared folder is now in the trash: its top folder is in the entry called entry
 // in its own trash folder on the storage. Its items, its own trash and its grants stay as they are.
 func (x *Index) DeleteSharedFolder(ctx context.Context, id int64, at time.Time, entry string) error {
-	res, err := x.db.ExecContext(ctx, `
+	res, err := x.exec(ctx, `
 		UPDATE places SET deleted_at = ?, deleted_entry = ? WHERE id = ? AND kind = ? AND deleted_at IS NULL`,
 		at.UnixMilli(), entry, id, SharedFolder)
 	if err != nil {
@@ -64,7 +64,7 @@ func (x *Index) DeleteSharedFolder(ctx context.Context, id int64, at time.Time, 
 
 // RestoreSharedFolder records that a shared folder in the trash is back in its own top folder.
 func (x *Index) RestoreSharedFolder(ctx context.Context, id int64) error {
-	res, err := x.db.ExecContext(ctx, `
+	res, err := x.exec(ctx, `
 		UPDATE places SET deleted_at = NULL, deleted_entry = NULL WHERE id = ? AND deleted_at IS NOT NULL`, id)
 	if err != nil {
 		return err
@@ -78,7 +78,7 @@ func (x *Index) RestoreSharedFolder(ctx context.Context, id int64) error {
 // RemoveSharedFolder removes a shared folder in the trash from the index for good, with its items, its trash and its
 // grants.
 func (x *Index) RemoveSharedFolder(ctx context.Context, id int64) error {
-	_, err := x.db.ExecContext(ctx, "DELETE FROM places WHERE id = ? AND kind = ? AND deleted_at IS NOT NULL", id, SharedFolder)
+	_, err := x.exec(ctx, "DELETE FROM places WHERE id = ? AND kind = ? AND deleted_at IS NOT NULL", id, SharedFolder)
 	return err
 }
 

@@ -28,21 +28,18 @@ import (
 //
 // A folder of a place is addressed as an item; the place's top folder by the place alone. So most things that happen
 // in a folder have two routes, one for the top folder and one for any other.
+//
+// An editor's routes are not here: each editor brings its own (editors.go), and they come after these.
 func (s *Server) routes() []route {
-	return []route{
+	return append([]route{
 		// The interface.
 		{pattern: "GET /{$}", action: access.Enter, serve: s.serveInterface},
 		{pattern: "GET /assets/{file...}", action: access.Enter, serve: s.serveAsset},
 		{pattern: "GET /favicon.svg", action: access.Enter, serve: s.serveAsset},
 		{pattern: "GET /templates/{name}", action: access.Enter, serve: s.serveTemplate},
-		// The editor page. The place and the file are query values (`?place=&item=`), not parts of the path: the
-		// interface's files are addressed relative to the page (`./assets/…`), and a path with more parts would send
-		// the browser looking for them under /edit/. The file it opens is decided by the API, so the route names no place.
-		{pattern: "GET /edit", action: access.Enter, serve: s.serveInterface},
 
-		// Whether editing in the browser is available, and which kinds of file open there.
-		{pattern: "GET /api/office", action: access.Enter, serve: s.officeStatus},
-		{pattern: "POST /api/places/{place}/items/{item}/office", action: access.Download, place: "place", item: "item", serve: s.openInOffice},
+		// Which editors are available, and which kinds of file each opens (editors.go).
+		{pattern: "GET /api/editors", action: access.Enter, serve: s.editorList},
 
 		// The API the interface calls.
 		{pattern: "GET /api/me", action: access.Enter, serve: s.me},
@@ -159,6 +156,7 @@ func (s *Server) routes() []route {
 		{pattern: "POST " + GuestPrefix + "/api/sign-out", action: access.EnterAsGuest, guest: true, serve: s.signOut},
 		{pattern: "GET " + GuestPrefix + "/api/me", action: access.EnterAsGuest, guest: true, serve: s.guestMe},
 		{pattern: "GET " + GuestPrefix + "/api/shared-with-me", action: access.EnterAsGuest, guest: true, serve: s.guestSharedWithMe},
+		{pattern: "GET " + GuestPrefix + "/api/editors", action: access.EnterAsGuest, guest: true, serve: s.editorList},
 		{pattern: "GET " + GuestPrefix + "/api/places/{place}/items/{item}", action: access.ListAsGuest, guest: true, place: "place", item: "item", serve: s.guestItem},
 		{pattern: "GET " + GuestPrefix + "/api/places/{place}/items/{item}/items", action: access.ListAsGuest, guest: true, place: "place", item: "item", serve: s.guestItems},
 		{pattern: "GET " + GuestPrefix + "/api/places/{place}/items/{item}/download", action: access.DownloadAsGuest, guest: true, place: "place", item: "item", serve: s.download},
@@ -174,7 +172,7 @@ func (s *Server) routes() []route {
 		{pattern: "POST " + GuestPrefix + "/api/places/{place}/items/{item}/rename", action: access.RenameAsGuest, guest: true, place: "place", item: "item", serve: s.rename},
 		{pattern: "POST " + GuestPrefix + "/api/places/{place}/items/{item}/move", action: access.MoveAsGuest, guest: true, place: "place", item: "item", serve: s.guestMove},
 		{pattern: "DELETE " + GuestPrefix + "/api/places/{place}/items/{item}", action: access.DeleteAsGuest, guest: true, place: "place", item: "item", serve: s.guestDelete},
-	}
+	}, s.editorRoutes()...)
 }
 
 // rollbackJSON is the notice members see for seven days after the storage was put back to a snapshot.

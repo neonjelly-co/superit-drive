@@ -1,7 +1,7 @@
 // Package server is the Drive's HTTP side: the JSON API the interface calls, the interface's own files, the pages
 // visitors with a public link see under the public prefix, and the guests' pages and API under its guests' part.
 //
-// Every route is listed in routes.go and registered in Handler, and nowhere else. Each request passes the same steps
+// Every route is listed in routes.go, or with its editor (editors.go), and registered in Handler, and nowhere else. Each request passes the same steps
 // in guard before its handler runs: who is asking (under the guests' prefix, the guest whose session the cookie names,
 // or nobody; elsewhere under the public prefix always a visitor, through the link its address names; anywhere else a
 // member, identify), whether it may change anything (only from the Drive's own pages, fromOwnPage; never through a
@@ -12,7 +12,7 @@
 //
 // transfers.go has the routes that move a file's bytes (downloads, zips, uploads), which take turns for the transfer
 // slots (package transfers); visitors.go the public prefix, links.go making and removing public links; guests.go the
-// guests' sign-in and pages, invitations.go inviting them.
+// guests' sign-in and pages, invitations.go inviting them; editors.go the list of editors, and what is open in them.
 package server
 
 import (
@@ -40,6 +40,7 @@ import (
 	"github.com/neonjelly-co/superit-drive/internal/members"
 	"github.com/neonjelly-co/superit-drive/internal/office"
 	"github.com/neonjelly-co/superit-drive/internal/seldom"
+	"github.com/neonjelly-co/superit-drive/internal/sessions"
 	"github.com/neonjelly-co/superit-drive/internal/text"
 	"github.com/neonjelly-co/superit-drive/internal/transfers"
 )
@@ -63,6 +64,10 @@ type Config struct {
 	// Office is the online editor, or nil when the Drive offers no editing. Discovery is kept current by whoever
 	// started the Drive.
 	Office *OfficeConfig
+	// OutsideEditors says whether guests and visitors may use the editors that take them (DRIVE_OUTSIDE_EDITORS).
+	OutsideEditors bool
+	// Drawings says whether the Drive offers Drawings (DRIVE_DRAWINGS). Nothing reads it yet.
+	Drawings bool
 }
 
 // OfficeConfig is an online editor the Drive hands files to.
@@ -110,6 +115,11 @@ type Server struct {
 	// office is the online editor, nil when editing is off. officeKey signs the tokens it is given.
 	office    *OfficeConfig
 	officeKey []byte
+	// editors are what opens files in the browser to work on them, and outsideEditors whether guests and visitors may
+	// use those that take them (editors.go). sessions are the files open in them over a connection that stays.
+	editors        []editor
+	outsideEditors bool
+	sessions       *sessions.Register
 	// The log's lines that anyone can cause, each written at most once in seldom.Each: a change refused for its Origin
 	// (logRefusedChange); and, of the asks for a sign-in link, that some were dropped (askForCode), that one came too
 	// soon after a link was sent to its guest, and that too many links were sent to everyone (sendCode).
@@ -139,7 +149,10 @@ func New(c Config) *Server {
 		invitationMails: newMailCount(invitationMailsPerHour, time.Hour),
 		sharedMails:     newMailCount(sharedMailsPerHour, time.Hour),
 		office:          c.Office,
-		officeKey:       office.Key(c.HeaderSecret)}
+		officeKey:       office.Key(c.HeaderSecret),
+		outsideEditors:  c.OutsideEditors}
+	s.editors = []editor{s.officeEditor()}
+	s.sessions = sessions.New(s.outsidersLimits, func() time.Time { return s.drive.Now() }, c.Log)
 	if c.Address != nil {
 		s.origin = originOf(c.Address)
 	}
@@ -174,7 +187,23 @@ type route struct {
 	// guest is true for a route under the guests' prefix (and only there): the person is the guest whose session the
 	// cookie names, or nobody. A guest's route with a place always names an item in it, or an upload in progress.
 	guest bool
+	// policy is the Content-Security-Policy of the page it serves, when that is not the one every page there has
+	// (policyFor): an editor's page, say.
+	policy string
+	// long is true for an outsiders' route whose answer goes on, or is large: a WebSocket, or what an editor loads. It
+	// gives its turn back before it is served, and answers on the connection itself, which it bounds by its own means
+	// (enterSession). A member's request has no turn to give back.
+	long  bool
 	serve func(http.ResponseWriter, *http.Request, call)
+}
+
+// answer serves a request that passed guard, with the route's own policy when it has one. A refusal before this keeps
+// the policy every page there has.
+func (rt route) answer(w http.ResponseWriter, r *http.Request, c call) {
+	if rt.policy != "" {
+		w.Header().Set("Content-Security-Policy", rt.policy)
+	}
+	rt.serve(w, r, c)
 }
 
 // PublicPrefix is where everything a visitor reaches lives: the one part of the Drive's address that the reverse proxy
@@ -365,7 +394,7 @@ func (s *Server) guard(rt route) http.Handler {
 			s.refuse(w, r, http.StatusNotFound, notHere)
 			return
 		}
-		rt.serve(w, r, c)
+		rt.answer(w, r, c)
 	})
 }
 
@@ -496,9 +525,10 @@ func (s *Server) findTrashed(r *http.Request, p index.Place, name string) (index
 // Members are signed in by a cookie that the reverse proxy in front of the Drive holds, so a page on any other site
 // could make their browser send a change (cross-site request forgery). Browsers add an Origin header to every request
 // that is not a GET or HEAD, and a page cannot change it, so every other method must carry the Drive's own origin.
-// GET and HEAD never change anything.
+// GET and HEAD never change anything, but for a GET that opens a WebSocket: changes may come over it, and a browser lets
+// any page open one, with the cookie. It carries an Origin too, so it is held to the same.
 func (s *Server) fromOwnPage(r *http.Request) bool {
-	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+	if (r.Method == http.MethodGet || r.Method == http.MethodHead) && !opensWebSocket(r) {
 		return true
 	}
 	o, err := url.Parse(r.Header.Get("Origin"))
@@ -506,6 +536,18 @@ func (s *Server) fromOwnPage(r *http.Request) bool {
 		return false // no Origin, "null" (a sandboxed or privacy-stripped page), or not an origin at all
 	}
 	return originOf(o) == s.origin
+}
+
+// opensWebSocket says whether a request asks for a WebSocket.
+func opensWebSocket(r *http.Request) bool {
+	for _, v := range r.Header.Values("Upgrade") {
+		for _, protocol := range strings.Split(v, ",") {
+			if strings.EqualFold(strings.TrimSpace(protocol), "websocket") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // logRefusedChange logs a change refused because it did not come from the Drive's own pages. Most often DRIVE_ADDRESS
@@ -690,23 +732,14 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
-// policyFor is the Content-Security-Policy of an answer at path, unless it is a page that sets its own: the
-// visitors' under the public prefix, the editor page's (which may frame the office editor), the members' anywhere
-// else (the guests' part of the prefix included).
+// policyFor is the Content-Security-Policy of an answer at path, unless it is a page with its own (route.policy, such
+// as an editor's): the visitors' under the public prefix, the members' anywhere else (the guests' part of the prefix
+// included).
 func (s *Server) policyFor(path string) string {
 	if underPublicPrefix(path) && !underGuestPrefix(path) {
 		return visitorPolicy
 	}
-	if path == "/edit" && s.office != nil && s.office.Public != nil {
-		return editorPolicy(originOf(s.office.Public))
-	}
 	return memberPolicy
-}
-
-// editorPolicy is the editor page's policy: the members' policy, and the office editor may be framed and posted to.
-func editorPolicy(origin string) string {
-	return "default-src 'self'; base-uri 'none'; form-action 'self' " + origin + "; frame-src " + origin +
-		"; frame-ancestors 'none'; object-src 'none'"
 }
 
 // memberPolicy is the Content-Security-Policy of the interface's pages, the members' and the guests': nothing but the

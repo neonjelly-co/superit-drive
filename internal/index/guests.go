@@ -326,7 +326,7 @@ func (x *Index) SessionOf(ctx context.Context, hash []byte, now time.Time) (Gues
 
 // EndSession ends the session whose token's SHA-256 is hash, if there is one.
 func (x *Index) EndSession(ctx context.Context, hash []byte) error {
-	_, err := x.db.ExecContext(ctx, "DELETE FROM guest_sessions WHERE token_hash = ?", hash)
+	_, err := x.exec(ctx, "DELETE FROM guest_sessions WHERE token_hash = ?", hash)
 	return err
 }
 
@@ -346,7 +346,7 @@ func (x *Index) TidyGuests(ctx context.Context, now time.Time, keepCodes time.Du
 
 // EndSessionsOf ends every session of the guest.
 func (x *Index) EndSessionsOf(ctx context.Context, guest int64) error {
-	_, err := x.db.ExecContext(ctx, "DELETE FROM guest_sessions WHERE guest_id = ?", guest)
+	_, err := x.exec(ctx, "DELETE FROM guest_sessions WHERE guest_id = ?", guest)
 	return err
 }
 

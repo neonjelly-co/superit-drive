@@ -39,9 +39,18 @@ func TestAccessChangesAreCounted(t *testing.T) {
 	counts := func(what string, change func()) {
 		t.Helper()
 		before := changes(t, x)
+		select {
+		case <-x.Written():
+		default:
+		}
 		change()
 		if after := changes(t, x); after <= before {
 			t.Errorf("%s was not counted as an access change (%d, then %d)", what, before, after)
+		}
+		select {
+		case <-x.Written():
+		default:
+			t.Errorf("%s was written without telling whoever listens (Written)", what)
 		}
 	}
 	doesNotCount := func(what string, change func()) {

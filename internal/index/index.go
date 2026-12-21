@@ -46,6 +46,8 @@ type Index struct {
 	// waits for its turn and how long it may then take.
 	searching              chan struct{}
 	searchWait, searchMost time.Duration
+	// written says that something was written since it was last read from (Written).
+	written chan struct{}
 }
 
 // Open opens the index in dataDir, making it if needed, and brings its schema up to date.
@@ -79,7 +81,8 @@ func Open(ctx context.Context, dataDir string) (*Index, error) {
 		db.Close()
 		return nil, fmt.Errorf("opening the index %s: %w", file, err)
 	}
-	x := &Index{db: db, searching: make(chan struct{}, SearchesAtOnce), searchWait: SearchWait, searchMost: SearchMost}
+	x := &Index{db: db, searching: make(chan struct{}, SearchesAtOnce), searchWait: SearchWait, searchMost: SearchMost,
+		written: make(chan struct{}, 1)}
 	if err := x.migrate(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("updating the index %s: %w", file, err)
@@ -224,8 +227,32 @@ func (x *Index) write(ctx context.Context, change func(*sql.Tx) error) error {
 		_ = tx.Rollback()
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	x.tellWritten()
+	return nil
 }
+
+// exec makes one change that is a single statement, as write does one of several.
+func (x *Index) exec(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	res, err := x.db.ExecContext(ctx, query, args...)
+	if err == nil {
+		x.tellWritten()
+	}
+	return res, err
+}
+
+func (x *Index) tellWritten() {
+	select {
+	case x.written <- struct{}{}:
+	default: // whoever listens has not come to the last one yet
+	}
+}
+
+// Written gives a value soon after something was written to the index, and one for all that was written meanwhile. It is
+// for one listener (the open sessions, which then look at AccessChanges); a change never waits for it.
+func (x *Index) Written() <-chan struct{} { return x.written }
 
 // PlaceKind is the kind of a place.
 type PlaceKind string
@@ -401,7 +428,7 @@ func (x *Index) FolderTaken(ctx context.Context, folder string) (bool, error) {
 // AddMyFiles records the member's "My files" with its top folder. If the member already has one (another request
 // got there first), that one is returned instead.
 func (x *Index) AddMyFiles(ctx context.Context, userID, folder string) (Place, error) {
-	_, err := x.db.ExecContext(ctx,
+	_, err := x.exec(ctx,
 		"INSERT INTO places (kind, owner, folder, created_at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
 		MyFiles, userID, folder, time.Now().Unix())
 	if err != nil {
