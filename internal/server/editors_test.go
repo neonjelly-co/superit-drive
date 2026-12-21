@@ -533,3 +533,14 @@ func TestAWebSocketMustComeFromTheDrivesOwnPages(t *testing.T) {
 		}
 	}
 }
+
+// A visitor's address is the link's secret: a refused WebSocket is logged with its route instead.
+func TestTheLogNamesNoPublicLinksAddress(t *testing.T) {
+	w := newEditorWorld(t, true)
+	var log strings.Builder
+	w.s.log = slog.New(slog.NewTextHandler(&log, nil))
+	w.get(visitor, w.page(visitor), "Connection", "Upgrade", "Upgrade", "websocket", "Origin", "https://evil.example")
+	if got := log.String(); strings.Contains(got, w.token) || !strings.Contains(got, `path="GET /s/{token}/items/{item}/sketch"`) {
+		t.Fatalf("the log says %s", got)
+	}
+}

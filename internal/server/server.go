@@ -553,10 +553,15 @@ func opensWebSocket(r *http.Request) bool {
 // logRefusedChange logs a change refused because it did not come from the Drive's own pages. Most often DRIVE_ADDRESS
 // is not the address people use; the log says both, so it can be put right. Under the guests' prefix anyone can cause
 // the line, before any session is looked at, and a page on another site can make a member's browser cause it: it is
-// written at most once in seldom.Each, with the method, the path and the Origin cut short.
+// written at most once in seldom.Each, with the method, the path and the Origin cut short. A public link's path is its
+// secret, so for one it is the route instead.
 func (s *Server) logRefusedChange(r *http.Request) {
+	path := r.URL.Path
+	if underPublicPrefix(path) && !underGuestPrefix(path) {
+		path = r.Pattern
+	}
 	s.refusedChanges.Log(s.log, slog.LevelWarn, "refused a change that did not come from the Drive's own pages",
-		"method", seldom.Cut(r.Method), "path", seldom.Cut(r.URL.Path), "origin", seldom.Cut(r.Header.Get("Origin")), "address", s.origin)
+		"method", seldom.Cut(r.Method), "path", seldom.Cut(path), "origin", seldom.Cut(r.Header.Get("Origin")), "address", s.origin)
 }
 
 // originOf is the origin of an address as a browser writes it in Origin: scheme and host in lower case, and the port
