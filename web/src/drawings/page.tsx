@@ -253,7 +253,17 @@ export default function DrawingPage({ placeId, itemId }: { placeId: number; item
 		setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
 	};
 
-	const note = status && noteOf(status, data !== null);
+	// A connection that is back in a moment, as after the proxy took new settings, needs no note: it would move the
+	// drawing under somebody's hand, twice. The bar says it at once.
+	const lost = status?.phase === "lost";
+	const [lostLong, setLostLong] = useState(false);
+	useEffect(() => {
+		setLostLong(false);
+		if (!lost) return;
+		const timer = setTimeout(() => setLostLong(true), 5000);
+		return () => clearTimeout(timer);
+	}, [lost]);
+	const note = status && (!lost || lostLong || !data) && noteOf(status, data !== null);
 	return (
 		<div className="drawing flex h-dvh flex-col bg-background text-foreground">
 			<header className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-card px-2">

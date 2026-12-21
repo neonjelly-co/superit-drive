@@ -25,6 +25,8 @@ type pen struct {
 	n  int
 	// opened is the drawing as it was sent first.
 	opened penMessage
+	// heard is every message that came, as it came.
+	heard []string
 }
 
 type penMessage struct {
@@ -75,6 +77,7 @@ func (p *pen) next(types ...string) penMessage {
 		if err != nil {
 			p.t.Fatalf("no message %v came: %v", types, err)
 		}
+		p.heard = append(p.heard, string(b))
 		m := penMessage{Type: "image bytes"}
 		if kind == websocket.MessageText {
 			m = penMessage{}
@@ -323,6 +326,115 @@ func TestWhoElseHasADrawingOpen(t *testing.T) {
 	owner.leave()
 	if m := viewer.next("people"); len(m.People) != 1 {
 		t.Fatalf("told %+v", m)
+	}
+}
+
+// Nobody learns an email address or a user id from having a drawing open with others, whatever the member list has for
+// a name, and whatever any of them does.
+func TestNoAddressIsToldInADrawing(t *testing.T) {
+	t.Parallel()
+	kata := harness.Member{UserID: "u-kata-17", Email: "kata@example.com", DisplayName: "kata@example.com", Role: "member"}
+	imre := harness.Member{UserID: "u-imre-18", Email: "imre@example.com", DisplayName: "Imre <Imre@Example.com>", Role: "member"}
+	lili := harness.Member{UserID: "u-lili-19", Email: "lili@example.com", DisplayName: "U-Lili-19", Role: "member"}
+	everyone := []harness.Member{reka, bence, kata, imre, lili}
+	d := harness.Start(t, everyone...)
+	c := d.As(reka)
+	placeID, _ := myFiles(t, d, reka)
+	plan := uploadedInto(t, c, placeID, 0, "Plan.excalidraw", []byte(emptyDrawing))
+	for i, m := range everyone[1:] {
+		ok(t, "sharing", share(t, c, placeID, plan.ID, m, []string{"editor", "viewer"}[i%2]))
+	}
+	var pens []*pen
+	for _, m := range everyone {
+		pens = append(pens, draws(t, d.As(m), placeID, plan.ID))
+	}
+	names := map[string]int{}
+	for _, p := range pens[len(pens)-1].next("people").People {
+		names[p.Name]++
+	}
+	if len(names) != 3 || names[reka.DisplayName] != 1 || names[bence.DisplayName] != 1 || names[""] != 3 {
+		t.Errorf("they are called %v", names)
+	}
+	for i, p := range pens {
+		p.send(false, fmt.Sprintf(`{"type":"pointer","x":%d,"y":1,"tool":"laser","down":true,"selected":["s"]}`, i))
+	}
+	pens[1].send(true, `{"id":"f1","mimeType":"image/png","dataURL":"data:image/png;base64,AAAA"}`)
+	pens[1].draw("s", `,"fileId":"f1"`)
+	pens[0].send(false, `{"type":"want","images":["f1"]}`)
+	pens[0].next("image bytes")
+	ok(t, "taking the access away", unshare(t, c, placeID, plan.ID, imre))
+	pens[3].next("closed")
+	pens[1].leave()
+	for _, i := range []int{0, 2, 4} {
+		for len(pens[i].next("people").People) != 3 {
+		}
+	}
+	pens[0].next("save")
+	n := 0
+	for i, p := range pens {
+		for _, m := range p.heard {
+			n++
+			for _, of := range everyone {
+				for _, secret := range []string{of.Email, of.UserID, "example.com"} {
+					if strings.Contains(strings.ToLower(m), strings.ToLower(secret)) {
+						t.Errorf("person %d is told %q: %s", i, secret, m)
+					}
+				}
+			}
+		}
+	}
+	if n < 30 {
+		t.Errorf("only %d messages were looked at", n)
+	}
+}
+
+// Every connection is closed at once, as the reverse proxy does when its settings change, before anything is saved:
+// everyone is back in the same drawing, nothing is lost, and the file is the only one.
+func TestEveryDrawingIsCutOffAtOnce(t *testing.T) {
+	t.Parallel()
+	d := harness.Start(t, reka, bence)
+	c := d.As(reka)
+	placeID, _ := myFiles(t, d, reka)
+	plan := uploadedInto(t, c, placeID, 0, "Plan.excalidraw", []byte(emptyDrawing))
+	ok(t, "sharing", share(t, c, placeID, plan.ID, bence, "editor"))
+	who := []*harness.Client{c, d.As(bence), c, d.As(bence)}
+	pens := make([]*pen, len(who))
+	var want []string
+	for round := range 6 {
+		for i := range who {
+			for tries := 0; ; tries++ {
+				pens[i] = draws(t, who[i], placeID, plan.ID)
+				// A room that ends at this very moment says "restarting", and the page comes again.
+				if o := pens[i].opened; o.Type == "open" {
+					break
+				} else if o.Why != "restarting" || tries == 20 {
+					t.Fatalf("round %d: told %+v", round, o)
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+			for _, id := range want {
+				if !slices.ContainsFunc(pens[i].opened.Elements, func(e map[string]any) bool { return e["id"] == id }) {
+					t.Fatalf("round %d: %s is lost", round, id)
+				}
+			}
+		}
+		for i, p := range pens {
+			id := strings.Repeat("s", i+1) + fmt.Sprint(round)
+			want = append(want, id)
+			p.draw(id, "")
+		}
+		for _, p := range pens {
+			_ = p.ws.CloseNow()
+		}
+		time.Sleep(time.Duration(round) * 20 * time.Millisecond)
+	}
+	harness.EventuallyWithin(t, 15*time.Second, "everything is saved", func() bool {
+		ids, _ := shapesIn(t, d, rekasTop+"/Plan.excalidraw")
+		slices.Sort(ids)
+		return slices.Equal(ids, slices.Sorted(slices.Values(want)))
+	})
+	if _, items := myFiles(t, d, reka); len(items) != 1 {
+		t.Errorf("there are other files too: %+v", items)
 	}
 }
 

@@ -277,6 +277,37 @@ describe("a connection that is lost", () => {
 		expect(last().closed).toBe(false);
 	});
 
+	test("comes back by itself within a second, everybody's at a moment of its own", async () => {
+		expect(usual.again).toBeLessThanOrEqual(1000);
+		const began: number[] = [];
+		const all = Array.from({ length: 20 }, () => {
+			const sockets: Socket[] = [];
+			const c = new Connection(
+				{
+					ask: async () => ({ name: "", canWrite: true }),
+					connect: () => {
+						sockets.push(new Socket());
+						if (sockets.length === 2) began.push(Date.now());
+						return sockets.at(-1) as unknown as WebSocket;
+					},
+				},
+				new Page(),
+				() => {},
+				{ ...usual, again: 200 },
+			);
+			return { c, sockets };
+		});
+		await soon(5);
+		const cut = Date.now();
+		for (const { sockets } of all) sockets[0]?.drops();
+		await soon(260);
+		for (const { c } of all) c.dispose();
+		const waits = began.map((at) => at - cut);
+		expect(waits.length).toBe(20);
+		expect(Math.min(...waits)).toBeGreaterThanOrEqual(95);
+		expect(Math.max(...waits) - Math.min(...waits)).toBeGreaterThan(30);
+	});
+
 	test("is not tried again when the Drive ended it for good", async () => {
 		for (const [reason, phase] of [["restarting", "lost"], ["busy", "lost"], ["no-access", "ended"], ["replaced", "ended"], ["damaged", "ended"]] as const) {
 			const { c, last } = await open();

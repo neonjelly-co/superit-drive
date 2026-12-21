@@ -43,14 +43,15 @@ type Limits struct {
 	// Message is the longest message with elements, and Image the longest with an image.
 	Message int
 	Image   int64
-	// Rooms is how many drawings may be open at once; AllMemory and AllDisk what all of them may take together.
-	Rooms              int
+	// Rooms is how many drawings may be open at once, and People in how many windows, all drawings together; AllMemory
+	// and AllDisk are what all of them may take together.
+	Rooms, People      int
 	AllMemory, AllDisk int64
 }
 
 // DefaultLimits are the Drive's.
 var DefaultLimits = Limits{File: 64 << 20, Memory: 6 << 20, Elements: 20_000, Message: 1 << 20, Image: 8 << 20,
-	Rooms: 32, AllMemory: 12 << 20, AllDisk: 512 << 20}
+	Rooms: 32, People: 100, AllMemory: 12 << 20, AllDisk: 512 << 20}
 
 // Timing is when a room saves.
 type Timing struct {
@@ -86,7 +87,7 @@ type Person struct {
 	File string
 	// ID is who they are, the same in each of their windows. Nobody is told.
 	ID string
-	// Name is what the others in the drawing are told they are called, or "" for a person whose name those may not know.
+	// Name is what the others in the drawing are told they are called, or "" when there is no name to tell.
 	Name string
 	// Load opens the file, and says when it was changed last.
 	Load func(ctx context.Context) (body io.ReadCloser, changed time.Time, err error)
@@ -107,6 +108,7 @@ type Rooms struct {
 
 	mu     sync.Mutex // before a room's
 	open   map[Key]*room
+	people int
 	closed bool
 	// memory and disk are what the open drawings take together, under a lock of their own (after a room's).
 	taken        sync.Mutex
@@ -166,8 +168,12 @@ func (rs *Rooms) enter(key Key, person Person) (*room, Reason) {
 	if rs.closed {
 		return nil, Restarting
 	}
+	if rs.people >= rs.lim.People {
+		return nil, Busy
+	}
 	r := rs.open[key]
 	if r != nil && r.enter() {
+		rs.people++
 		return r, ""
 	}
 	if r != nil {
@@ -178,6 +184,7 @@ func (rs *Rooms) enter(key Key, person Person) (*room, Reason) {
 	}
 	r = newRoom(rs, key)
 	rs.open[key] = r
+	rs.people++
 	rs.running.Add(1)
 	go r.run(person)
 	return r, ""

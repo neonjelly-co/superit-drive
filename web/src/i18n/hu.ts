@@ -104,7 +104,7 @@ export const hu: Messages = {
 		notConnected: "Nincs kapcsolat",
 		viewOnly: "Csak megtekintés",
 		alsoHere: "Szintén ebben a rajzban vannak",
-		somebody: "Valaki",
+		member: "Tag",
 		lost: "Nincs kapcsolat a Drive-val. Az oldal újra próbálkozik, amíg nem sikerül.",
 		keepOpen: "Amit közben rajzolsz, csak ezen az oldalon van meg: ne zárd be.",
 		full: "A Drive tárhelye megtelt, ezért a rajzot nem lehet menteni. A Drive tovább próbálkozik, és menti, amint lesz hely.",

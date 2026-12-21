@@ -99,6 +99,9 @@ func (r *room) enter() bool {
 
 // leave gives back the place s had.
 func (r *room) leave(s *Session) {
+	r.rooms.mu.Lock()
+	r.rooms.people--
+	r.rooms.mu.Unlock()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.places--

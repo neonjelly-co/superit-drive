@@ -34,7 +34,7 @@ import (
 //	{"type": "people", "you": 4, "people": [{"id": 4, "who": 1, "name": "Réka Kovács"}, …]}
 //	      everyone who has the drawing open, this browser included, whenever that changes. id is a window's, who the
 //	      person's, who may have several: numbers of this room, that say nothing anywhere else. A name is as the Drive
-//	      knows the person, or "" for one whose name is not told.
+//	      knows the person, or "" when it has none to tell, and never an email address.
 //	{"type": "pointers", "pointers": [{"id": 5, "x": 10.5, "y": -3, "tool": "laser", "down": true, "selected": ["<id>", …]}, …]}
 //	      where others point now, in the drawing, and what they have selected when that is another than before. Without
 //	      x and y they point nowhere.

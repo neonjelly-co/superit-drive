@@ -30,6 +30,8 @@ type disk struct {
 	may    func(name string) bool
 	savers []string
 	panics bool
+	// slow is how long the storage takes over a save.
+	slow time.Duration
 }
 
 func (d *disk) person(name string) Person {
@@ -46,6 +48,7 @@ func (d *disk) person(name string) Person {
 			return io.NopCloser(bytes.NewReader(d.content)), d.changed, nil
 		},
 		Save: func(_ context.Context, body io.Reader, size int64, unchanged time.Time) (time.Time, error) {
+			time.Sleep(d.slow)
 			d.mu.Lock()
 			defer d.mu.Unlock()
 			if d.panics {
@@ -552,6 +555,53 @@ func TestImagesAreKeptOnDiskAndSavedWithTheDrawing(t *testing.T) {
 	})
 }
 
+// The proxy in front of the Drive closes every connection at once when its settings change. Everyone comes back by
+// themselves, at any moment of the save that was begun when the last one had gone: nothing is lost, and nobody is told
+// that the file is another one than theirs.
+func TestEveryoneIsCutOffAtOnceAndComesBack(t *testing.T) {
+	for _, after := range []time.Duration{0, time.Second, 3 * time.Second, 3*time.Second + time.Nanosecond, 10 * time.Second} {
+		inTime(t, func(t *testing.T) {
+			w := newWorld(t, empty, nil)
+			w.disk.slow = 3 * time.Second
+			names := []string{"reka", "bence", "cili"}
+			var there []*browser
+			for _, name := range names {
+				there = append(there, w.open(name, sessions.Change))
+			}
+			for round := range 5 {
+				for i, b := range there {
+					b.next("open")
+					b.send(`{"type":"change","n":1,"elements":[%s]}`, el(names[i], fmt.Sprintf("a%d", i), round+1, 1, ""))
+					b.next("taken")
+				}
+				for _, b := range there {
+					b.leave()
+				}
+				time.Sleep(after)
+				for i, name := range names {
+					there[i] = w.open(name, sessions.Change)
+				}
+			}
+			for _, b := range there {
+				m := b.next("open", "closed")
+				if m.Type != "open" || len(m.Elements) != 3 {
+					t.Fatalf("back after %v: %+v", after, m)
+				}
+				for _, e := range m.Elements {
+					if e["version"] != 5.0 {
+						t.Errorf("back after %v: %v is of version %v", after, e["id"], e["version"])
+					}
+				}
+				b.close()
+			}
+			w.rooms.running.Wait()
+			if ids := w.disk.file(t).ids(); ids != "reka bence cili" {
+				t.Fatalf("back after %v: saved %s", after, ids)
+			}
+		})
+	}
+}
+
 func TestTheDriveStopping(t *testing.T) {
 	inTime(t, func(t *testing.T) {
 		w := newWorld(t, empty, nil)
@@ -772,6 +822,18 @@ func TestRoomsAreBounded(t *testing.T) {
 			t.Fatalf("told %+v", m)
 		}
 		<-b.ended
+		w = newWorld(t, empty, func(l *Limits) { l.People = 1 })
+		b = w.open("reka", sessions.Change)
+		b.next("open")
+		other := w.open("bence", sessions.Change)
+		if m := other.next("closed"); m.Why != string(Busy) {
+			t.Fatalf("told %+v", m)
+		}
+		<-other.ended
+		b.close()
+		b = w.open("bence", sessions.Change)
+		b.next("open")
+		b.close()
 		w.rooms.running.Wait()
 	})
 }

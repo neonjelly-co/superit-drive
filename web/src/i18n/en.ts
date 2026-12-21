@@ -101,7 +101,7 @@ export const en = {
 		notConnected: "Not connected",
 		viewOnly: "View only",
 		alsoHere: "Also in this drawing",
-		somebody: "Somebody",
+		member: "Member",
 		lost: "There is no connection to the Drive. It is tried again until there is.",
 		keepOpen: "What you draw meanwhile is only on this page: do not close it.",
 		full: "The Drive storage is full, so the drawing cannot be saved. The Drive goes on trying, and saves it once there is room.",

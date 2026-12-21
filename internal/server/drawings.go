@@ -1,11 +1,11 @@
 package server
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/coder/websocket"
@@ -14,6 +14,7 @@ import (
 	"github.com/neonjelly-co/superit-drive/internal/drawings"
 	"github.com/neonjelly-co/superit-drive/internal/drive"
 	"github.com/neonjelly-co/superit-drive/internal/index"
+	"github.com/neonjelly-co/superit-drive/internal/members"
 	"github.com/neonjelly-co/superit-drive/internal/sessions"
 )
 
@@ -113,13 +114,24 @@ func (s *Server) openDrawing(w http.ResponseWriter, r *http.Request, c call) {
 	ses.Run(ctx, drawings.Key{Place: c.place.ID, Item: c.item.ID}, entry.May())
 }
 
+// nameForOthers is what the others in a drawing are told that a member is called: their display name, or "" when they
+// have none, or have their email address or user id there. The page then says "Member". Nobody learns either of those
+// from having a drawing open together.
+func nameForOthers(m members.Member) string {
+	name := strings.TrimSpace(m.DisplayName)
+	if strings.Contains(name, "@") || strings.EqualFold(name, m.UserID) {
+		return ""
+	}
+	return name
+}
+
 // drawingPerson is whoever made the call c, as the room of their drawing knows them. Each time the room reads or saves
 // the file as them, it is decided again.
 func (s *Server) drawingPerson(r *http.Request, c call) drawings.Person {
 	return drawings.Person{
 		File: c.item.Name,
 		ID:   c.member.UserID,
-		Name: cmp.Or(c.member.DisplayName, c.member.Email),
+		Name: nameForOthers(c.member),
 		Load: func(ctx context.Context) (io.ReadCloser, time.Time, error) {
 			now, err := s.drawingAgain(ctx, r, c)
 			if err != nil {
