@@ -14,6 +14,11 @@ their names, and what they have selected; the bar above the drawing shows who el
 oneself. Someone is called what the Drive's member list calls them. Whoever has no name there, or has an email address for
 one, has a made-up name, such as "Alpine Wanderer", always the same one: nobody's email address is told.
 
+**To follow somebody,** click their initial in the bar; on a phone, or when there are many, the list that opens. The page
+then shows all of what they see, as they move and zoom, and says whose view it is. It ends with another click, or as soon
+as one moves, zooms or clicks the drawing oneself. When they are gone for less than ten seconds, as when a connection is
+lost, it goes on. Of two people who follow each other only the last one to ask does.
+
 There is no button to save. The Drive saves the file ten seconds after the last change, at least once a minute while
 people go on drawing, and when the last person leaves. The bar above the drawing says whether it is saved. When it could
 not be, it says why, the Drive goes on trying, and the page asks before it is closed. Without a connection drawing goes
@@ -36,7 +41,8 @@ written over. What was drawn is saved beside it as `Plan (conflict 2026-01-31 15
 
 A guest draws in the drawings that were shared with them as editor, together with everybody else, and makes new ones
 where they may upload. As a viewer they watch. Whoever has a public link watches, whatever the page sends. An upload-only
-link opens nothing. They get to a drawing with **Open** or **Edit in the browser** on their own pages, on the Drive's own
+link opens nothing. Those who watch see where the others point and can follow them, but nobody sees where they point, and
+they cannot be followed. (A member who may only view points like everyone else.) They get to a drawing with **Open** or **Edit in the browser** on their own pages, on the Drive's own
 address, and `DRIVE_OUTSIDE_EDITORS=off` (see [Settings](settings.md)) leaves them only the download.
 
 To the others a guest is a made-up name and "(guest)", always the same one, and a visitor a made-up name and "(visitor)"
@@ -102,8 +108,12 @@ was told of. What is in the page just as it was in the file, and not in the draw
 goes. What was changed or made here since, or was never told to be saved, is sent again.
 
 **Slow connections.** The Drive sends a page the next changes when the page has taken the last ones, and then each element
-only as it is by then, so a slow line gets fewer steps, not a growing delay. Cursors go the same way. They are not in the
-file, and each tells only a number of this room, where it points and what is selected.
+only as it is by then, so a slow line gets fewer steps, not a growing delay. Cursors go the same way, and so does what
+somebody sees who is followed. They are not in the file, and each tells only a number of this room, where it points and
+what is selected.
+
+**Each cursor goes to everybody,** so it is the message there are most of. Those who watch from outside send none, and the
+Drive takes none from them. What part of the drawing a page shows is sent only while somebody follows it, and only to them.
 
 **When every connection ends at once,** as when the reverse proxy takes new settings, every page comes back by itself in
 about a second, each after a time of its own, and sends what it drew meanwhile. The room goes on where it was, or, when it

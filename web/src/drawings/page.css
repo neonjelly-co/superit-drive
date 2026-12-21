@@ -10,9 +10,10 @@
 /* Other websites in a drawing; diagrams from Mermaid, and the heading above them. */
 .excalidraw [data-testid="toolbar-embeddable"],
 .excalidraw [data-testid="toolbar-laser"] ~ *,
-/* Its list of who is there, from which one can follow somebody's view, which the Drive does not pass on. The bar has one. */
+/* Its list of who is there, and its note of whom one follows, which is only in English. The bar has both. */
 .excalidraw .UserList__wrapper,
 .excalidraw .UserList-Wrapper,
+.excalidraw .follow-mode__badge,
 /* The links to Excalidraw's own pages. */
 .excalidraw .HelpDialog__header {
   display: none !important;

@@ -16,10 +16,10 @@ import { ArrowLeft, Download } from "lucide-react";
 import { Component, type ComponentProps, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import { lang, t } from "../i18n";
-import { type Canvas, Connection, type Element, type Image, type Peer, type Pointer, type Settings, type Status } from "./connection";
+import { type Canvas, Connection, type Element, type Image, type Peer, type Pointer, type Settings, type Status, type View } from "./connection";
 import { ready } from "./merge";
 import { type Source, inPlace } from "./source";
-import { collaborators, People, persons } from "./people";
+import { collaborators, FollowingNote, People, persons, short, socketOf } from "./people";
 import { onlyImage } from "./scene-files";
 
 type Scene = ReturnType<ExcalidrawImperativeAPI["getSceneElementsIncludingDeleted"]>;
@@ -60,11 +60,25 @@ class ExcalidrawCanvas implements Canvas {
 	private before: Settings = {};
 	private mine: Settings = {};
 	private peers: readonly Peer[] = [];
+	private followed: Peer | null = null;
+	/** What the one who is followed sees, and the size of the drawing here that it was fitted to. */
+	private seen: { view: View; width: number; height: number } | null = null;
 
 	constructor(
 		private readonly start: (data: ExcalidrawInitialDataState) => void,
 		private readonly shown: (peers: readonly Peer[]) => void,
+		private readonly follows: (peer: Peer | null) => void,
+		private readonly left: () => void,
 	) {}
+
+	/** Excalidraw is there. (The property onUserFollow, that its types have for this, does nothing.) */
+	attach(api: ExcalidrawImperativeAPI) {
+		this.api = api;
+		api.onUserFollow(({ action, userToFollow: { socketId } }) => {
+			// Not when the one who was followed left, or another took their place: this person moved the drawing.
+			if (action === "UNFOLLOW" && this.followed && socketOf(this.followed) === socketId && this.peers.some((p) => socketOf(p) === socketId)) this.left();
+		});
+	}
 
 	open(elements: Element[], settings: Settings) {
 		this.opened = shown(elements);
@@ -82,10 +96,12 @@ class ExcalidrawCanvas implements Canvas {
 			for (const next of this.waiting) next();
 			this.waiting = [];
 			this.api.updateScene({ collaborators: collaborators(this.peers) });
+			this.following(this.followed);
 			return;
 		}
 		for (const [k, v] of Object.entries(now)) if (v !== this.before[k]) this.mine = { ...this.mine, [k]: v };
 		this.before = now;
+		if (this.seen && (this.seen.width !== state.width || this.seen.height !== state.height)) this.show(this.seen.view);
 	}
 
 	merge(elements: Element[], settings: Settings) {
@@ -129,6 +145,28 @@ class ExcalidrawCanvas implements Canvas {
 		this.shown(peers);
 		this.peers = peers;
 		if (this.loaded) this.api?.updateScene({ collaborators: collaborators(peers) });
+	}
+
+	/** Excalidraw draws a frame around the drawing, and stops it by itself when this person moves the drawing (attach). */
+	following(peer: Peer | null) {
+		this.follows(peer);
+		this.followed = peer;
+		this.seen = null;
+		if (!this.loaded) return;
+		const userToFollow = peer && { socketId: socketOf(peer), username: short(peer.name) };
+		this.api?.updateScene({ appState: { userToFollow } as never, captureUpdate: CaptureUpdateAction.NEVER });
+	}
+
+	/** All of what the other one sees, in the middle, as large as it fits. (Excalidraw's own way there takes only every
+	 * tenth of a zoom, so that not even two windows of one size would show the same.) */
+	show(view: View) {
+		if (!this.loaded || !this.api) return;
+		const { width, height } = this.api.getAppState();
+		this.seen = { view, width, height };
+		const zoom = Math.min(30, Math.max(0.1, Math.min(width / view.width, height / view.height)));
+		const scrollX = width / zoom / 2 - (view.x + view.width / 2);
+		const scrollY = height / zoom / 2 - (view.y + view.height / 2);
+		this.api.updateScene({ appState: { scrollX, scrollY, zoom: { value: zoom } } as never, captureUpdate: CaptureUpdateAction.NEVER });
 	}
 
 	/** The drawing as it is on this page, as an .excalidraw file. */
@@ -181,15 +219,21 @@ export function Drawing({ source }: { source: Source }) {
 	const [data, setData] = useState<ExcalidrawInitialDataState | null>(null);
 	const [status, setStatus] = useState<Status | null>(null);
 	const [peers, setPeers] = useState<readonly Peer[]>([]);
+	const [followed, setFollowed] = useState<Peer | null>(null);
+	const connection = useRef<Connection | null>(null);
 	const [canvas] = useState(
 		() =>
-			new ExcalidrawCanvas(setData, (now) => {
-				// They move all the time, and here is shown only who they are.
-				const who = (peers: readonly Peer[]) => `${peers.length} ${persons(peers).map((p) => `${p.who} ${p.name}`).join("\n")}`;
-				setPeers((before) => (who(before) === who(now) ? before : now));
-			}),
+			new ExcalidrawCanvas(
+				setData,
+				(now) => {
+					// They move all the time, and here is shown only who they are.
+					const who = (peers: readonly Peer[]) => `${peers.length} ${persons(peers).map((p) => `${p.id} ${p.who} ${p.watches} ${p.name}`).join("\n")}`;
+					setPeers((before) => (who(before) === who(now) ? before : now));
+				},
+				setFollowed,
+				() => connection.current?.follow(null),
+			),
 	);
-	const connection = useRef<Connection | null>(null);
 
 	useEffect(() => {
 		const c = new Connection(source, canvas, setStatus);
@@ -239,12 +283,16 @@ export function Drawing({ source }: { source: Source }) {
 			canvas.changed(state);
 			connection.current?.touched();
 			connection.current?.select(Object.keys(state.selectedElementIds));
+			const { scrollX, scrollY, width, height, zoom } = state;
+			connection.current?.sees({ x: hundredth(-scrollX), y: hundredth(-scrollY), width: hundredth(width / zoom.value), height: hundredth(height / zoom.value) });
 		},
 		[canvas],
 	);
 	const points = useCallback(({ pointer, button }: { pointer: { x: number; y: number; tool: Pointer["tool"] }; button: "down" | "up" }) => {
 		connection.current?.point({ x: tenth(pointer.x), y: tenth(pointer.y), tool: pointer.tool, down: button === "down" });
 	}, []);
+
+	const follow = useCallback((id: number | null) => connection.current?.follow(id), []);
 
 	const downloadCopy = () => {
 		const file = canvas.file();
@@ -274,9 +322,10 @@ export function Drawing({ source }: { source: Source }) {
 					<ArrowLeft className="size-4" />
 				</button>
 				<h1 className="min-w-0 truncate text-sm font-medium">{name || t.drawings.whiteboard}</h1>
-				<div className="ml-auto flex shrink-0 items-center gap-3 pr-2">
-					<People peers={peers} />
-					<p role="status" className="text-xs text-muted-foreground">
+				<div className="ml-auto flex min-w-0 items-center gap-3 pr-2">
+					<FollowingNote followed={followed} follow={follow} />
+					<People peers={peers} followed={followed} follow={follow} />
+					<p role="status" className="shrink-0 text-xs text-muted-foreground">
 						{status && data && <Saved status={status} />}
 					</p>
 				</div>
@@ -334,6 +383,8 @@ export function Drawing({ source }: { source: Source }) {
 
 /** Where somebody points needs no more digits than this. */
 const tenth = (n: number) => Math.round(n * 10) / 10;
+/** What part of it somebody sees does: zoomed in as far as it goes, a tenth is three pixels. */
+const hundredth = (n: number) => Math.round(n * 100) / 100;
 
 const button = "shrink-0 rounded-md border border-border bg-card px-3 py-1.5 text-sm font-medium text-foreground hover:bg-muted";
 
@@ -354,9 +405,7 @@ function Whiteboard({ canvas, data, name, canChange, together, drawn, points, do
 	const [onLinkOpen] = useState(() => openLink(canvas));
 	return (
 		<Excalidraw
-			excalidrawAPI={(a) => {
-				canvas.api = a;
-			}}
+			excalidrawAPI={(a) => canvas.attach(a)}
 			initialData={data}
 			onChange={drawn}
 			onPointerUpdate={points}

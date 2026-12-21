@@ -177,6 +177,11 @@ func (r *room) leave(s *Session) {
 	}
 	if _, joined := r.members[s]; joined {
 		delete(r.members, s)
+		r.unfollow(s)
+		if whom := s.follows; whom != nil {
+			s.follows = nil
+			r.tellFollowed(whom)
+		}
 		r.tellPeople()
 	}
 	r.look()
@@ -819,6 +824,9 @@ func (r *room) join(s *Session) Reason {
 		s.who = r.who
 		r.persons[s.person.ID] = s.who
 	}
+	s.mu.Lock()
+	s.quiet = s.onlyWatches()
+	s.mu.Unlock()
 	s.joined()
 	r.tellPeople()
 	return ""
@@ -835,7 +843,7 @@ func (r *room) tellPeople() {
 func (r *room) people(lang text.Lang) []personOut {
 	people := make([]personOut, 0, len(r.members))
 	for s := range r.members {
-		people = append(people, personOut{ID: s.number, Who: s.who, Name: s.person.Name(lang)})
+		people = append(people, personOut{ID: s.number, Who: s.who, Name: s.person.Name(lang), Watches: s.quiet})
 	}
 	slices.SortFunc(people, func(a, b personOut) int { return cmp.Compare(a.ID, b.ID) })
 	return people
@@ -846,16 +854,108 @@ func (r *room) people(lang text.Lang) []personOut {
 func (r *room) point(from *Session, m *fromBrowser) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, in := r.members[from]; !in {
+	if _, in := r.members[from]; !in || from.quiet {
 		return
 	}
 	from.at = m.at
 	if m.selected != nil {
 		from.selected = *m.selected
 	}
+	r.tellPointer(from, m.selected != nil)
+}
+
+// tellPointer tells the others where s points. Call it with mu held.
+func (r *room) tellPointer(from *Session, selected bool) {
 	for s := range r.members {
 		if s != from {
-			s.pointed(from, m.selected != nil)
+			s.pointed(from, selected)
+		}
+	}
+}
+
+// quiet makes s one who only watches: what the others see of them but their name goes, and nobody follows them.
+func (r *room) quiet(s *Session) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, in := r.members[s]; !in || s.quiet {
+		return
+	}
+	s.quiet, s.at, s.selected = true, nil, []string{}
+	r.tellPointer(s, true)
+	r.unfollow(s)
+	r.tellPeople()
+}
+
+// follow has s follow the window with that number, or nobody when nobody there can be followed by it.
+func (r *room) follow(s *Session, number int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, in := r.members[s]; !in {
+		return
+	}
+	var whom *Session
+	for m := range r.members {
+		if m.number == number && m != s && !m.quiet {
+			whom = m
+		}
+	}
+	before := s.follows
+	if whom == before {
+		return
+	}
+	s.follows = whom
+	// Whoever is followed may follow somebody too, and so on. If that comes back to s, the one who follows s stops: each
+	// would only see what they show already, a little further away each time.
+	for m := whom; m != nil; m = m.follows {
+		if m.follows == s {
+			m.follows = nil
+			m.unfollowed(s.number)
+		}
+	}
+	for _, m := range []*Session{before, whom, s} {
+		if m != nil {
+			r.tellFollowed(m)
+		}
+	}
+	if whom != nil {
+		s.viewed()
+	}
+}
+
+// unfollow has nobody follow s any more. Their pages know it: s has left, or only watches. Call it with mu held.
+func (r *room) unfollow(s *Session) {
+	for m := range r.members {
+		if m.follows == s {
+			m.follows = nil
+		}
+	}
+	r.tellFollowed(s)
+}
+
+// tellFollowed tells s whether anybody follows it, if that is another than before. Call it with mu held.
+func (r *room) tellFollowed(s *Session) {
+	followed := false
+	for m := range r.members {
+		followed = followed || m.follows == s
+	}
+	if followed == s.followed {
+		return
+	}
+	s.followed, s.view = followed, nil
+	s.followedChanged()
+}
+
+// view notes what part of the drawing a window shows, and passes it on to those who follow it.
+func (r *room) view(from *Session, v *view) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if v == nil || !from.followed {
+		return
+	}
+	from.view = v
+	for s := range r.members {
+		if s.follows == from {
+			s.viewed()
 		}
 	}
 }

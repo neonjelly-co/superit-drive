@@ -1,12 +1,12 @@
 // The connection of an open drawing, against a Drive and a canvas made up here: what is sent, what is sent again, and
 // what the person is told. The Drive's side of the same messages is tested in internal/drawings. Run with `bun test`.
 import { afterEach, describe, expect, test } from "bun:test";
-import { type Canvas, Connection, type Element, type Image, type Peer, type Settings, type Status, usual } from "./connection";
+import { type Canvas, Connection, type Element, type Image, type Peer, type Settings, type Status, type View, usual } from "./connection";
 
-const times = { ...usual, together: 2, again: 5, longest: 20, silence: 100, image: 40, point: 5, pointers: 10, changes: 5 };
+const times = { ...usual, together: 2, again: 5, longest: 20, silence: 100, image: 40, point: 5, look: 5, pointers: 10, changes: 5, views: 5, away: 60 };
 const soon = (ms = 15) => new Promise((resolve) => setTimeout(resolve, ms));
 
-type Message = { type: string; of?: string; selected?: string[]; x?: number; n?: number; elements?: Element[]; images?: string[]; appState?: Settings };
+type Message = { type: string; id?: number; of?: string; selected?: string[]; x?: number; n?: number; elements?: Element[]; images?: string[]; appState?: Settings };
 
 /** A WebSocket whose other end is the test. */
 class Socket {
@@ -50,6 +50,14 @@ class Page implements Canvas {
 	peers: readonly Peer[] = [];
 	others(peers: readonly Peer[]) {
 		this.peers = peers;
+	}
+	follows: number | null = null;
+	shows: View[] = [];
+	following(peer: Peer | null) {
+		this.follows = peer?.id ?? null;
+	}
+	show(view: View) {
+		this.shows.push(view);
 	}
 	open(elements: Element[]) {
 		this.merge(elements);
@@ -272,7 +280,7 @@ describe("a connection that is lost", () => {
 		await soon(200);
 		expect(c.status.phase).toBe("open"); // silence is no loss while nothing is due
 		drawn(el("a"));
-		await soon(250);
+		await soon(175); // it is given up after 100 to 120, and the next one, that is not answered either, after 200
 		expect(sockets.length).toBeGreaterThan(1);
 		expect(last().closed).toBe(false);
 	});
@@ -435,6 +443,108 @@ describe("others in the drawing", () => {
 		await soon(30);
 		expect(last().dealt).toEqual(["change", "change", "pointers"]);
 	});
+});
+
+describe("following", () => {
+	type Who = [id: number, who: number, name: string, watches?: true];
+	const people = (...ids: Who[]) => ({ type: "people", you: 1, people: ids.map(([id, who, name, watches]) => ({ id, who, name, watches })) });
+	const [me, bence, dora]: Who[] = [[1, 1, "Réka"], [3, 2, "Bence"], [4, 3, "Dóra (visitor)", true]];
+	const view = (x: number): View => ({ x, y: 0, width: 100, height: 50 });
+	const sent = (s: Socket) => s.got.filter((m) => m.type === "follow").map((m) => m.id);
+
+	test("somebody shows what they see, until it is over", async () => {
+		const { c, page, last } = await open();
+		last().says(people(me as Who, bence as Who, dora as Who));
+		c.follow(4); // who only watches is not followed
+		c.follow(9);
+		expect([sent(last()), page.follows]).toEqual([[], null]);
+		c.follow(3);
+		c.follow(3);
+		expect([sent(last()), page.follows]).toEqual([[3], 3]);
+		last().says({ type: "view", id: 3, ...view(1) });
+		last().says({ type: "view", id: 5, ...view(2) }); // of somebody followed before
+		last().says({ type: "view", id: 3, ...view(3), width: 0 });
+		expect(page.shows).toEqual([view(1)]);
+		await soon();
+		expect(last().dealt.filter((of) => of === "view").length).toBe(3);
+		last().says({ type: "unfollowed", id: 5 });
+		expect(page.follows).toBe(3);
+		last().says({ type: "unfollowed", id: 3 });
+		expect(page.follows).toBeNull();
+		last().says({ type: "view", id: 3, ...view(4) });
+		expect(page.shows.length).toBe(1);
+	});
+
+	test("goes on when the one followed, or this page, is back in a moment", async () => {
+		const { c, page, last } = await open();
+		last().says(people(me as Who, bence as Who));
+		c.follow(3);
+		c.sees(view(1));
+		last().says(people(me as Who));
+		expect(page.follows).toBeNull();
+		c.sees({ ...view(1), height: 40 }); // a note above the drawing makes it smaller
+		last().says(people(me as Who, [7, 2, "Bence"]));
+		expect([sent(last()), page.follows]).toEqual([[3, undefined, 7], 7]);
+		last().drops();
+		expect(page.follows).toBeNull();
+		await soon(30);
+		last().says({ type: "open", may: "change", elements: [], images: [], appState: {} });
+		last().says(people(me as Who, [8, 2, "Bence"]));
+		expect([sent(last()), page.follows]).toEqual([[8], 8]);
+	});
+
+	test("does not go on when they stay away, are somebody else, or this person looked elsewhere", async () => {
+		const { c, page, last } = await open();
+		const start = async () => {
+			last().says(people(me as Who, bence as Who));
+			c.follow(3);
+			last().says(people(me as Who));
+		};
+		await start();
+		await soon(80);
+		last().says(people(me as Who, bence as Who));
+		expect(page.follows).toBeNull();
+		await start();
+		last().says(people(me as Who, [3, 2, "Anna"]));
+		expect(page.follows).toBeNull();
+		c.follow(null);
+		c.sees(view(1));
+		await start();
+		c.sees(view(2));
+		last().says(people(me as Who, bence as Who));
+		expect(page.follows).toBeNull();
+	});
+
+	test("is shown what this page sees only while somebody follows, and not too often", async () => {
+		const { c, last } = await open();
+		const views = () => last().got.filter((m) => m.type === "view").map((m) => m.x);
+		last().says(people(me as Who, bence as Who));
+		c.sees(view(1));
+		await soon();
+		expect(views()).toEqual([]);
+		last().says({ type: "followed", yes: true });
+		await soon();
+		expect(views()).toEqual([1]);
+		c.sees(view(1));
+		for (let x = 2; x < 50; x++) c.sees(view(x));
+		await soon();
+		expect(views().length).toBeLessThanOrEqual(3);
+		expect(views().at(-1)).toBe(49);
+		last().says({ type: "followed", yes: false });
+		c.sees(view(50));
+		await soon();
+		expect(views().at(-1)).toBe(49);
+	});
+});
+
+test("who only watches from outside does not say where they point", async () => {
+	const { c, last } = await open({ may: "watch" });
+	expect(c.status.canChange).toBe(false);
+	last().says({ type: "people", you: 1, people: [{ id: 1, who: 1, name: "a" }, { id: 2, who: 2, name: "b" }] });
+	c.point({ x: 1, y: 1, tool: "pointer", down: false });
+	c.select(["a"]);
+	await soon();
+	expect(last().got).toEqual([]);
 });
 
 test("an image the Drive lacks after all is sent when it asks", async () => {

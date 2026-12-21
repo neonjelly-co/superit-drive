@@ -57,6 +57,14 @@ type Session struct {
 	number, who int64 // of this session, and of the person, who may have several
 	at          *pointer
 	selected    []string
+	// quiet is set for an outsider who may only watch: the others see that they are there, and no more. It costs the
+	// Drive a message to everybody each time somebody moves, for nothing that anybody needs.
+	quiet bool
+	// follows is whom this one follows: never somebody who follows it, not by way of others either. view is what part of
+	// the drawing this one shows, as long as it is followed.
+	follows  *Session
+	followed bool
+	view     *view
 
 	mu sync.Mutex // the last one: nothing else is locked with it held
 	// may is what the person may do now. It only ever goes down.
@@ -81,11 +89,17 @@ type Session struct {
 	toLack     []string  // images that the Drive asks them for
 	toPeople   bool
 	toPointers map[*Session]bool // who pointed elsewhere; true: and has something else selected
+	toFollowed bool              // whether anybody follows them
+	toView     bool              // what the one they follow shows
+	// toUnfollowed is whom the Drive had them stop following, or 0.
+	toUnfollowed int64
+	// toQuiet is set when they may only watch from now on, until the room knows.
+	toQuiet bool
 
-	// behindOn and behindPointing are set from when changes, or pointers, were sent until the browser says that it has
-	// them. No more go out until then: on a slow line they would only lie in the buffers on the way, each older than the
+	// behindOn, behindPointing and behindViewing are set from when changes, pointers or a view were sent until the browser
+	// says that it has them. No more go out until then: on a slow line they would only lie in the buffers on the way, each older than the
 	// last, and everything else behind them.
-	behindOn, behindPointing bool
+	behindOn, behindPointing, behindViewing bool
 }
 
 // Session prepares a person's session over conn. Until Run says otherwise they may change the drawing.
@@ -99,7 +113,7 @@ func (rs *Rooms) Session(person Person, conn Conn) *Session {
 func (s *Session) Lost(now sessions.May) {
 	s.mu.Lock()
 	if now < s.may {
-		s.may, s.toMay = now, true
+		s.may, s.toMay, s.toQuiet = now, true, s.person.Outsider
 	}
 	s.mu.Unlock()
 	if now == sessions.Nothing {
@@ -209,6 +223,9 @@ func (s *Session) mayChange() bool {
 	defer s.mu.Unlock()
 	return s.may == sessions.Change && s.over == ""
 }
+
+// onlyWatches says whether this is an outsider who may not change the drawing. Call it with mu held.
+func (s *Session) onlyWatches() bool { return s.person.Outsider && s.may != sessions.Change }
 
 // end has the session told why it ends, and ended.
 func (s *Session) end(why Reason) {
@@ -322,6 +339,27 @@ func (s *Session) pointed(who *Session, selected bool) {
 	s.send()
 }
 
+func (s *Session) followedChanged() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.toFollowed = true
+	s.send()
+}
+
+func (s *Session) viewed() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.toView = true
+	s.send()
+}
+
+func (s *Session) unfollowed(whom int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.toUnfollowed = whom
+	s.send()
+}
+
 // got notes that the browser has the last message of a type that waits for it.
 func (s *Session) got(what string) {
 	s.mu.Lock()
@@ -331,6 +369,8 @@ func (s *Session) got(what string) {
 		s.behindOn = false
 	case "pointers":
 		s.behindPointing = false
+	case "view":
+		s.behindViewing = false
 	}
 	s.send()
 }
@@ -408,11 +448,11 @@ func (s *Session) next() *outgoing {
 		}
 		state, why := r.state()
 		s.toSaved = &[2]string{state, why}
-		return writeElements(map[string]any{"type": "open", "may": mayName(s.may), "name": r.name, "line": r.line, "images": images,
+		return writeElements(map[string]any{"type": "open", "may": s.mayName(), "name": r.name, "line": r.line, "images": images,
 			"limits": map[string]int64{"message": int64(s.rooms.lim.Message), "image": s.rooms.lim.Image}}, elements, append([]field(nil), r.d.settings...))
 	case s.toMay:
 		s.toMay = false
-		return small(map[string]any{"type": "may", "may": mayName(s.may)})
+		return small(map[string]any{"type": "may", "may": s.mayName()})
 	case s.toName:
 		s.toName = false
 		return small(map[string]any{"type": "name", "name": r.name})
@@ -431,6 +471,13 @@ func (s *Session) next() *outgoing {
 	case s.toPeople:
 		s.toPeople = false
 		return small(map[string]any{"type": "people", "you": s.number, "people": r.people(s.person.Lang)})
+	case s.toFollowed:
+		s.toFollowed = false
+		return small(map[string]any{"type": "followed", "yes": s.followed})
+	case s.toUnfollowed != 0:
+		out := small(map[string]any{"type": "unfollowed", "id": s.toUnfollowed})
+		s.toUnfollowed = 0
+		return out
 	case !s.behindOn && (len(s.toElements) > 0 || s.toSettings):
 		s.behindOn = true
 		elements := make([]*element, 0, len(s.toElements))
@@ -451,6 +498,9 @@ func (s *Session) next() *outgoing {
 		out := small(map[string]any{"type": "save", "state": s.toSaved[0], "why": s.toSaved[1]})
 		s.saidSaved, s.toSaved = *s.toSaved, nil
 		return out
+	case !s.behindViewing && s.toView && s.follows != nil && s.follows.view != nil:
+		s.toView, s.behindViewing = false, true
+		return small(viewOut{"view", s.follows.number, s.follows.view})
 	case !s.behindPointing && len(s.toPointers) > 0:
 		out := []pointerOut{}
 		for other, selected := range s.toPointers {
@@ -479,9 +529,12 @@ func (s *Session) next() *outgoing {
 	return nil
 }
 
-func mayName(may sessions.May) string {
-	if may == sessions.Change {
+func (s *Session) mayName() string {
+	switch {
+	case s.may == sessions.Change:
 		return "change"
+	case s.onlyWatches():
+		return "watch"
 	}
 	return "view"
 }
@@ -497,9 +550,21 @@ func send(w io.Writer, img *image) error {
 	return err
 }
 
+// quieten has the room know that they may only watch from now on. Lost cannot: it may come before they are in the room.
+func (s *Session) quieten() {
+	s.mu.Lock()
+	now := s.toQuiet
+	s.toQuiet = false
+	s.mu.Unlock()
+	if now {
+		s.room.quiet(s)
+	}
+}
+
 // write sends what there is to send until the session ends.
 func (s *Session) write(ctx context.Context) {
 	for {
+		s.quieten()
 		out := s.next()
 		if out == nil {
 			select {
@@ -594,6 +659,10 @@ func (s *Session) takeText(in io.Reader) error {
 		s.got(m.of)
 	case "pointer":
 		s.room.point(s, m)
+	case "follow":
+		s.room.follow(s, m.id)
+	case "view":
+		s.room.view(s, m.view)
 	}
 	return nil
 }

@@ -236,6 +236,11 @@ type message struct {
 	Elements []map[string]any `json:"elements"`
 	AppState map[string]any   `json:"appState"`
 	You      int64            `json:"you"`
+	ID       int64            `json:"id"`
+	Yes      bool             `json:"yes"`
+	X        *float64         `json:"x"`
+	Width    float64          `json:"width"`
+	Height   float64          `json:"height"`
 	People   []personOut      `json:"people"`
 	Pointers []struct {
 		ID       int64
@@ -247,6 +252,18 @@ type message struct {
 	image []byte
 }
 
+func read(t *testing.T, f frame) message {
+	t.Helper()
+	if f.binary {
+		return message{Type: "bytes", image: f.b}
+	}
+	var m message
+	if err := json.Unmarshal(f.b, &m); err != nil {
+		t.Fatalf("not JSON: %v: %s", err, f.b)
+	}
+	return m
+}
+
 // next is the next message of one of the types given ("bytes": an image); others are passed over.
 func (b *browser) next(types ...string) message {
 	b.t.Helper()
@@ -254,19 +271,15 @@ func (b *browser) next(types ...string) message {
 	for {
 		select {
 		case f := <-b.out:
-			m := message{Type: "bytes", image: f.b}
-			if !f.binary {
-				m = message{}
-				if err := json.Unmarshal(f.b, &m); err != nil {
-					b.t.Fatalf("not JSON: %v: %s", err, f.b)
-				}
-			}
+			m := read(b.t, f)
 			switch {
 			case b.slow:
 			case m.Type == "open", m.Type == "change":
 				b.got("change")
 			case m.Type == "pointers":
 				b.got("pointers")
+			case m.Type == "view":
+				b.got("view")
 			}
 			for _, want := range types {
 				if m.Type == want {
@@ -880,6 +893,7 @@ func TestRoomsAreBounded(t *testing.T) {
 		}
 		<-other.ended
 		b.close()
+		w.rooms.running.Wait() // while it closes nobody gets in: a page tries again
 		b = w.open("bence", sessions.Change)
 		b.next("open")
 		b.close()

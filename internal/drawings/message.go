@@ -15,9 +15,10 @@ import (
 //
 // From the Drive:
 //
-//	{"type": "open", "may": "change" | "view", "name": "Plan.excalidraw", "line": "<name>", "elements": […], "appState": {…},
+//	{"type": "open", "may": "change" | "view" | "watch", "name": "Plan.excalidraw", "line": "<name>", "elements": […], "appState": {…},
 //	 "images": ["<id>", …], "limits": {"message": 1048576, "image": 8388608}}
-//	      the drawing as it is: once, first of all. images are those the Drive has.
+//	      the drawing as it is: once, first of all. images are those the Drive has. "watch" is to view as an outsider:
+//	      nobody is told where they point or what they select, and nobody follows them.
 //	{"type": "change", "elements": […], "appState": {…}}
 //	      what others changed since: whole elements, to be merged. Any number of changes to one come as its last.
 //	{"type": "taken", "n": 7, "refused": [{"id": "…", "why": "full" | "invalid" | "view"}]}
@@ -27,17 +28,26 @@ import (
 //	      the next image sent was taken, or why not: "full", "invalid" or "failed". One for each, in their order.
 //	{"type": "save", "state": "saved" | "waiting" | "failed", "why": "full" | "busy" | "storage" | "no-access"}
 //	      whether the file holds everything that was taken. After "failed" the Drive goes on trying.
-//	{"type": "may", "may": "view"}
-//	      from now on this person can only watch.
+//	{"type": "may", "may": "view" | "watch"}
+//	      from now on this person can only look.
 //	{"type": "want", "images": ["<id>", …]}
 //	      images that elements from this browser show, and the Drive does not have. The browser sends those it has.
-//	{"type": "people", "you": 4, "people": [{"id": 4, "who": 1, "name": "Réka Kovács"}, …]}
+//	{"type": "people", "you": 4, "people": [{"id": 4, "who": 1, "name": "Réka Kovács", "watches": true}, …]}
 //	      everyone who has the drawing open, this browser included, whenever that changes. id is a window's, who the
 //	      person's, who may have several: numbers of this room, that say nothing anywhere else. A name is the one the
-//	      Drive has for the person, or one it made up in this browser's language, and never an email address.
+//	      Drive has for the person, or one it made up in this browser's language, and never an email address. watches is
+//	      there for whoever may only "watch".
 //	{"type": "pointers", "pointers": [{"id": 5, "x": 10.5, "y": -3, "tool": "laser", "down": true, "selected": ["<id>", …]}, …]}
 //	      where others point now, in the drawing, and what they have selected when that is another than before. Without
 //	      x and y they point nowhere.
+//	{"type": "followed", "yes": true}
+//	      whether anybody follows this window from now on. Only while somebody does, it says what part of the drawing it
+//	      shows.
+//	{"type": "view", "id": 5, "x": -10, "y": 0, "width": 1280, "height": 800}
+//	      the part of the drawing that the window this one follows shows now.
+//	{"type": "unfollowed", "id": 5}
+//	      this window does not follow that one any more, because that one now follows it, or somebody who does: they
+//	      would move each other. Whoever asked last follows.
 //	{"type": "name", "name": "Plan 2.excalidraw"}
 //	      the file was renamed.
 //	{"type": "closed", "why": …, "copy": "Plan (conflict 2026-01-31 15:04).excalidraw", "copyWhy": …}
@@ -58,8 +68,12 @@ import (
 //	{"type": "pointer", "x": 10.5, "y": -3, "tool": "pointer" | "laser", "down": false, "selected": ["<id>", …]}
 //	      where this person points, or nowhere without x and y, and what they have selected when that is another than
 //	      before. It is told to the others, and never saved.
-//	{"type": "got", "of": "change" | "pointers"}
-//	      the last "change" (or "open"), or "pointers", is dealt with. The Drive sends the next one only then, with
+//	{"type": "follow", "id": 5}
+//	      this window follows another from now on, or none, without an id.
+//	{"type": "view", "x": -10, "y": 0, "width": 1280, "height": 800}
+//	      the part of the drawing that this window shows, while somebody follows it.
+//	{"type": "got", "of": "change" | "pointers" | "view"}
+//	      the last "change" (or "open"), "pointers" or "view" is dealt with. The Drive sends the next one only then, with
 //	      everything since: so a slow line gets less, and not later and later. A browser may take its time over it.
 //	an image (binary).
 
@@ -105,12 +119,14 @@ type refusal struct {
 type fromBrowser struct {
 	kind     string
 	n        int64
+	id       int64
 	elements []*element
 	refused  []refusal
 	settings []field
 	images   []string
 	of       string
 	at       *pointer
+	view     *view
 	selected *[]string
 }
 
@@ -128,10 +144,25 @@ type pointerOut struct {
 	Selected *[]string `json:"selected,omitempty"`
 }
 
-type personOut struct {
+// view is the part of the drawing that a window shows.
+type view struct {
+	X      float64 `json:"x"`
+	Y      float64 `json:"y"`
+	Width  float64 `json:"width"`
+	Height float64 `json:"height"`
+}
+
+type viewOut struct {
+	Type string `json:"type"`
 	ID   int64  `json:"id"`
-	Who  int64  `json:"who"`
-	Name string `json:"name"`
+	*view
+}
+
+type personOut struct {
+	ID      int64  `json:"id"`
+	Who     int64  `json:"who"`
+	Name    string `json:"name"`
+	Watches bool   `json:"watches,omitempty"`
 }
 
 const (
@@ -140,7 +171,7 @@ const (
 	// maxSelected is how many elements somebody's selection may have to be told to others. A browser tells none of a
 	// larger one.
 	maxSelected = 200
-	// farthest is as far from the middle as anybody points.
+	// farthest is as far from the middle as anybody points or looks.
 	farthest = 1e9
 )
 
@@ -148,7 +179,7 @@ const (
 // such a message at all is an error.
 func readMessage(b []byte) (*fromBrowser, error) {
 	m := &fromBrowser{}
-	var x, y *float64
+	var x, y, width, height *float64
 	at := pointer{Tool: "pointer"}
 	s := scanText(b)
 	word := func(to any) error {
@@ -167,12 +198,18 @@ func readMessage(b []byte) (*fromBrowser, error) {
 			return word(&m.kind)
 		case "n":
 			return word(&m.n)
+		case "id":
+			return word(&m.id)
 		case "of":
 			return word(&m.of)
 		case "x":
 			return word(&x)
 		case "y":
 			return word(&y)
+		case "width":
+			return word(&width)
+		case "height":
+			return word(&height)
 		case "down":
 			return word(&at.Down)
 		case "tool":
@@ -241,6 +278,9 @@ func readMessage(b []byte) (*fromBrowser, error) {
 	if x != nil && y != nil && math.Abs(*x) <= farthest && math.Abs(*y) <= farthest {
 		at.X, at.Y = *x, *y
 		m.at = &at
+		if width != nil && height != nil && *width > 0 && *height > 0 && *width <= farthest && *height <= farthest {
+			m.view = &view{*x, *y, *width, *height}
+		}
 	}
 	return m, s.end()
 }

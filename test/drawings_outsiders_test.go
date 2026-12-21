@@ -78,7 +78,7 @@ func TestAGuestDrawsAndAVisitorWatches(t *testing.T) {
 	member := draws(t, r, placeID, plan.ID)
 	annas := outside(t, d, a, guestDrawing(placeID, plan.ID))
 	watching := outside(t, d, v, live)
-	if annas.opened.May != "change" || watching.opened.May != "view" {
+	if annas.opened.May != "change" || watching.opened.May != "watch" {
 		t.Fatalf("the guest may %q, the visitor %q", annas.opened.May, watching.opened.May)
 	}
 	names := watching.names()
@@ -98,9 +98,16 @@ func TestAGuestDrawsAndAVisitorWatches(t *testing.T) {
 	annas.next("change")
 	watching.refused("theirs") // by a message made by hand
 	watching.send(true, `{"id":"theirs","mimeType":"image/png","dataURL":"data:image/png;base64,AAAA"}`)
+	// Where a visitor points is told to nobody; where the guest does, to everyone, the visitor too.
+	watching.send(false, `{"type":"pointer","x":4711,"y":1}`)
+	watching.send(false, `{"type":"pointer","x":4711,"y":2}`)
+	annas.send(false, `{"type":"pointer","x":1,"y":1}`)
+	for _, p := range []*pen{member, watching} {
+		p.next("pointers")
+	}
 	holds(t, d, rekasTop+"/Work/Plan.excalidraw", "annas", "rekas")
 	for _, p := range []*pen{member, annas, watching} {
-		if all := strings.Join(p.heard, "\n"); strings.Contains(all, "@") || strings.Contains(all, reka.UserID) || strings.Contains(all, "theirs\",\"type") {
+		if all := strings.Join(p.heard, "\n"); strings.Contains(all, "@") || strings.Contains(all, reka.UserID) || strings.Contains(all, "theirs\",\"type") || strings.Contains(all, "4711") {
 			t.Errorf("somebody is told %s", all)
 		}
 	}
@@ -167,13 +174,13 @@ func TestAGuestsRoleInADrawing(t *testing.T) {
 	path := guestDrawing(placeID, plan.ID)
 	draws(t, r, placeID, plan.ID) // who may still save what the guest drew before
 	annas, bobs := outside(t, d, a, path), outside(t, d, b, path)
-	if bobs.opened.May != "view" {
+	if bobs.opened.May != "watch" {
 		t.Fatalf("a viewer may %q", bobs.opened.May)
 	}
 	bobs.refused("bobs")
 	annas.draw("annas", "")
 	ok(t, "making the guest a viewer", changeInvitation(t, r, placeID, plan.ID, guest.ID, "viewer", nil))
-	if m := annas.next("may", "closed"); m.May != "view" {
+	if m := annas.next("may", "closed"); m.May != "watch" {
 		t.Fatalf("told %+v", m)
 	}
 	annas.refused("late")

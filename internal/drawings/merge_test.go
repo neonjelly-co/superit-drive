@@ -254,7 +254,7 @@ func TestWhoIsThereAndWhereTheyPoint(t *testing.T) {
 		w := newWorld(t, `{"type":"excalidraw","elements":[`+el("a", "a0", 1, 1, "")+`]}`, nil)
 		reka := w.open("reka", sessions.Change)
 		reka.next("open")
-		if m := reka.next("people"); m.You != 1 || fmt.Sprint(m.People) != "[{1 1 REKA}]" {
+		if m := reka.next("people"); m.You != 1 || fmt.Sprint(m.People) != "[{1 1 REKA false}]" {
 			t.Fatalf("told %+v", m)
 		}
 		// Reka's second window is the same person; vera only watches, is seen all the same, and points.
@@ -267,7 +267,7 @@ func TestWhoIsThereAndWhereTheyPoint(t *testing.T) {
 		}
 		vera := w.open("vera", sessions.View)
 		vera.next("open")
-		if m := reka.next("people"); m.You != 1 || fmt.Sprint(m.People) != "[{1 1 REKA} {2 1 REKA} {3 2 VERA}]" {
+		if m := reka.next("people"); m.You != 1 || fmt.Sprint(m.People) != "[{1 1 REKA false} {2 1 REKA false} {3 2 VERA false}]" {
 			t.Fatalf("told %+v", m)
 		}
 		if m := vera.next("pointers"); len(m.Pointers) != 1 || fmt.Sprint(m.Pointers[0].Selected) != "[a]" {

@@ -34,6 +34,8 @@ export type Settings = { readonly [key: string]: unknown };
 
 /** Where somebody points in the drawing. */
 export type Pointer = { readonly x: number; readonly y: number; readonly tool: "pointer" | "laser"; readonly down: boolean };
+/** The part of the drawing that a window shows. */
+export type View = { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
 /** Another window that has the drawing open. who is the person, name what the Drive calls them. */
 export type Peer = {
 	readonly id: number;
@@ -41,6 +43,8 @@ export type Peer = {
 	/** Whether it is this person's own. */
 	readonly self: boolean;
 	readonly name: string;
+	/** Whether they only watch, from outside: nobody sees where they point, and they cannot be followed. */
+	readonly watches: boolean;
 	readonly at?: Pointer;
 	readonly selected: readonly string[];
 };
@@ -59,6 +63,10 @@ export type Canvas = {
 	addImage(image: Image): void;
 	/** Shows who else is there now, where they point and what they have selected. */
 	others(peers: readonly Peer[]): void;
+	/** Tells whose view this page follows now. */
+	following(peer: Peer | null): void;
+	/** Shows the part of the drawing that the one who is followed shows. */
+	show(view: View): void;
 };
 
 /** Why the Drive ended it, or does not take or save something (internal/drawings/message.go). */
@@ -105,11 +113,15 @@ export const usual = {
 	longest: 30_000,
 	/** How long an element waits for its image. */
 	image: 10_000,
-	/** The least time between two messages of where this person points, and between two that this page takes in: of
-	 * others' pointers, and of what they draw. */
+	/** The least time between two messages of where this person points, and of what part of the drawing they see; and
+	 * between two that this page takes in: of others' pointers, of what they draw, and of what the one followed sees. */
 	point: 50,
+	look: 30,
 	pointers: 50,
 	changes: 30,
+	views: 30,
+	/** How long somebody who is followed may be gone, as when their connection is lost for a moment. */
+	away: 10_000,
 };
 
 /** As many selected elements are told to others; of more, none (maxSelected in internal/drawings/message.go). */
@@ -175,6 +187,18 @@ export class Connection {
 	private pointed = 0;
 	private pointing: ReturnType<typeof setTimeout> | undefined;
 
+	/** Whether somebody follows this page, what part of the drawing it shows, and whether they were told of that. */
+	private followed = false;
+	private view: View | null = null;
+	private toView = false;
+	private looked = 0;
+	private looking: ReturnType<typeof setTimeout> | undefined;
+	/** Whom this page follows: a person, and the window of theirs, or null while they are gone. */
+	private whom: { who: number; name: string; id: number | null } | null = null;
+	private away: ReturnType<typeof setTimeout> | undefined;
+	/** Whether this person only watches, from outside: the Drive tells nobody where they point. */
+	private quiet = false;
+
 	private pushing: ReturnType<typeof setTimeout> | undefined;
 	private retrying: ReturnType<typeof setTimeout> | undefined;
 	private readonly watching: ReturnType<typeof setInterval>;
@@ -219,7 +243,7 @@ export class Connection {
 				this.pointing = undefined;
 				const { at, selected } = this.toPoint;
 				// Alone, it is told to whoever comes.
-				if (!this.ws || !this.ready || this.peers.size === 0 || !(at || selected)) return;
+				if (!this.ws || !this.ready || this.quiet || this.peers.size === 0 || !(at || selected)) return;
 				this.pointed = Date.now();
 				if (this.ws.bufferedAmount > CROWDED) {
 					this.tellPointer();
@@ -230,6 +254,68 @@ export class Connection {
 			},
 			Math.max(0, this.pointed + this.times.point - Date.now()),
 		);
+	}
+
+	/** Follows the view of a window from now on, or nobody's (null). */
+	follow(id: number | null) {
+		const peer = id === null ? null : this.peers.get(id);
+		if (peer === undefined || peer?.watches || peer?.self || peer?.who === this.whom?.who) return;
+		this.stopWaiting();
+		this.whom = peer && { who: peer.who, name: peer.name, id: peer.id };
+		this.tellFollowing();
+	}
+
+	/** This page shows that part of the drawing: called as often as it likes. */
+	sees(view: View) {
+		const before = this.view;
+		if (before && (["x", "y", "width", "height"] as const).every((k) => before[k] === view[k])) return;
+		this.view = view;
+		// Whoever looks elsewhere while the one they followed is gone does not want to be taken back to them.
+		if (this.whom?.id === null && before && (before.x !== view.x || before.y !== view.y)) this.follow(null);
+		if (!this.followed) return;
+		this.toView = true;
+		this.tellView();
+	}
+
+	private tellView() {
+		this.looking ??= setTimeout(
+			() => {
+				this.looking = undefined;
+				if (!this.ws || !this.ready || !this.followed || !this.toView) return;
+				this.looked = Date.now();
+				if (this.ws.bufferedAmount > CROWDED) {
+					this.tellView();
+					return;
+				}
+				this.toView = false;
+				this.ws.send(JSON.stringify({ type: "view", ...this.view }));
+			},
+			Math.max(0, this.looked + this.times.look - Date.now()),
+		);
+	}
+
+	private tellFollowing() {
+		const id = this.whom?.id ?? undefined;
+		if (this.ws && this.ready) this.ws.send(JSON.stringify({ type: "follow", id }));
+		this.canvas.following((id !== undefined && this.peers.get(id)) || null);
+	}
+
+	private stopWaiting() {
+		clearTimeout(this.away);
+		this.away = undefined;
+	}
+
+	/** Those who are there changed: the one who is followed may be gone, or back under another number. */
+	private stillFollowing() {
+		const whom = this.whom;
+		if (!whom || (whom.id !== null && this.peers.get(whom.id)?.watches === false)) return;
+		const windows = [...this.peers.values()].filter((p) => p.who === whom.who && p.name === whom.name && !p.watches);
+		const id = windows.at(-1)?.id ?? null;
+		if (id !== null) this.stopWaiting();
+		else this.away ??= setTimeout(() => this.follow(null), this.times.away);
+		if (id === whom.id) return;
+		this.whom = { ...whom, id };
+		this.tellFollowing();
 	}
 
 	/** Tries at once, as when the network is back. */
@@ -252,6 +338,8 @@ export class Connection {
 		this.disposed = true;
 		clearTimeout(this.pushing);
 		clearTimeout(this.pointing);
+		clearTimeout(this.looking);
+		this.stopWaiting();
 		clearTimeout(this.retrying);
 		clearInterval(this.watching);
 		this.ws?.close(1000);
@@ -341,11 +429,13 @@ export class Connection {
 			this.peers.clear();
 			this.canvas.others([]);
 		}
+		this.followed = false;
+		this.stillFollowing();
 	}
 
 	/** Tells the Drive that its last message of a type is dealt with, so that the next can come: not at once, which
 	 * would be more often than anybody sees. */
-	private got(of: "change" | "pointers", within: number) {
+	private got(of: "change" | "pointers" | "view", within: number) {
 		const ws = this.ws;
 		setTimeout(() => {
 			if (ws && this.ws === ws) ws.send(`{"type":"got","of":"${of}"}`);
@@ -374,6 +464,7 @@ export class Connection {
 				this.refusedImages.clear();
 				if (isObject(m.limits)) this.limits = { ...this.limits, ...m.limits };
 				const canChange = m.may === "change";
+				this.quiet = m.may === "watch";
 				if (this.opened) {
 					// What was set here while there was no connection stays; the elements say themselves which is newer.
 					const mine = this.settingsChanged();
@@ -412,6 +503,21 @@ export class Connection {
 				this.got("pointers", this.times.pointers);
 				this.pointers(Array.isArray(m.pointers) ? (m.pointers as Record<string, unknown>[]) : []);
 				break;
+			case "followed":
+				this.followed = m.yes === true;
+				this.toView = this.followed && this.view !== null;
+				if (this.toView) this.tellView();
+				break;
+			case "view": {
+				this.got("view", this.times.views);
+				const { x, y, width, height } = m;
+				if (m.id !== this.whom?.id || !isNumber(x) || !isNumber(y) || !isNumber(width) || !isNumber(height) || !(width > 0 && height > 0)) break;
+				this.canvas.show({ x, y, width, height });
+				break;
+			}
+			case "unfollowed":
+				if (this.whom && this.whom.id === m.id) this.follow(null);
+				break;
 			case "taken":
 				this.taken(Number(m.n), Array.isArray(m.refused) ? (m.refused as { id: string; why: Reason }[]) : []);
 				break;
@@ -438,6 +544,7 @@ export class Connection {
 				this.say({ save: m.state === "failed" || m.state === "waiting" ? m.state : "saved", saveWhy: typeof m.why === "string" ? m.why : undefined });
 				break;
 			case "may":
+				this.quiet = m.may === "watch";
 				this.say({ canChange: m.may === "change", unsent: this.lacks() });
 				break;
 			case "name":
@@ -477,7 +584,7 @@ export class Connection {
 		const self = people.find((p) => isObject(p) && p.id === me)?.who;
 		for (const p of people) {
 			if (!isObject(p) || !isNumber(p.id) || !isNumber(p.who) || p.id === me) continue;
-			here.set(p.id, { selected: [], ...this.peers.get(p.id), id: p.id, who: p.who, self: p.who === self, name: String(p.name ?? "") });
+			here.set(p.id, { selected: [], ...this.peers.get(p.id), id: p.id, who: p.who, self: p.who === self, name: String(p.name ?? ""), watches: p.watches === true });
 		}
 		this.peers = here;
 		if (alone && here.size > 0) {
@@ -485,6 +592,7 @@ export class Connection {
 			this.tellPointer();
 		}
 		this.canvas.others([...here.values()]);
+		this.stillFollowing();
 	}
 
 	private pointers(pointers: Record<string, unknown>[]) {
