@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -90,6 +91,10 @@ func (g *guestsOffice) office(w http.ResponseWriter, r *http.Request) {
 		h.Set("Cache-Control", "max-age=11059200")
 		h.Set("ETag", `"1"`)
 		_, _ = io.WriteString(w, "script")
+	case strings.HasSuffix(r.URL.Path, "localizations.json"):
+		h.Set("Content-Type", "application/json")
+		h.Set("Content-Security-Policy", officeOwnPolicy)
+		http.ServeContent(w, r, "", time.Time{}, strings.NewReader(officeLanguageList))
 	case strings.HasSuffix(r.URL.Path, ".json"):
 		h.Set("Content-Type", "application/json")
 		h.Set("Content-Security-Policy", officeOwnPolicy)
@@ -555,6 +560,27 @@ func TestWhatGoesOnToTheEditor(t *testing.T) {
 	}
 }
 
+const officeLanguageList = `{"en": false, "hu": "/browser/` + version + `/l10n/ui-hu.json"}`
+
+// The page finds its words in another language by lists, whose addresses are under the person's own too.
+func TestTheEditorsLanguages(t *testing.T) {
+	g := newGuestsOffice(t)
+	e := g.opened(anna, g.offer)
+	want := strings.Replace(officeLanguageList, "/browser/", strings.TrimPrefix(e.base, "https://"+outsideHost)+"/browser/", 1)
+	for _, name := range []string{"localizations", "help-localizations", "uno-localizations"} {
+		at := e.base + "/browser/" + version + "/l10n/" + name + ".json"
+		if got := g.do("GET", at, "", "Range", "bytes=0-9"); got.code != 200 || got.body != want || got.header.Get("Content-Length") != strconv.Itoa(len(want)) {
+			t.Errorf("%s: %d %v\n%s\nwant\n%s", name, got.code, got.header, got.body, want)
+		}
+		if got := g.do("HEAD", at, ""); got.code != 200 || got.header.Get("Content-Length") != "" {
+			t.Errorf("HEAD %s: %d %v", name, got.code, got.header)
+		}
+	}
+	if got := g.do("GET", e.base+"/browser/"+version+"/l10n/ui-hu.json", ""); got.code != 200 || got.body != "{}" {
+		t.Errorf("the words themselves: %d %s", got.code, got.body)
+	}
+}
+
 // The editor's page has every address in it at the person's own, and is made from the token alone.
 func TestTheEditorsPage(t *testing.T) {
 	g := newGuestsOffice(t)
@@ -808,7 +834,16 @@ func TestHowManyOutsidersHaveFilesOpen(t *testing.T) {
 	}
 	g.connects(link)
 	g.connects(link)
-	says(g.tryOffice(visitor, g.minutes), "through this link already")
+	full := g.tryOffice(visitor, g.minutes)
+	says(full, "through this link already")
+	if p := full.Header().Values("Content-Security-Policy"); len(p) != 1 || p[0] != visitorPolicy {
+		t.Errorf("a visitor's page when it is full has the policy %q, under which its style must load", p)
+	}
+	for _, offered := range []string{"/download\" download>Download</a>", "/edit\">Try again</a>"} {
+		if !strings.Contains(full.Body.String(), fmt.Sprintf(`href="%s%s/items/%d%s`, PublicPrefix, g.token, g.minutes.ID, offered)) {
+			t.Errorf("a visitor's page when it is full lacks %s: %s", offered, full.Body)
+		}
+	}
 	// Another link, for the fifth.
 	_, err := g.x.MakeLink(ctx, g.place.ID, g.minutes.ID, make([]byte, 32), "view", "u-reka", time.Now(), false)
 	g.must(err)
@@ -848,9 +883,15 @@ func TestALargeFileForOutsiders(t *testing.T) {
 	guest, link := g.opened(anna, it), g.opened(visitor, it)
 	size(20_000_001)
 	for _, who := range []asker{anna, visitor} {
-		if rec := g.tryOffice(who, it); rec.Code != 409 || !strings.Contains(rec.Body.String(), "Download it instead") {
+		if rec := g.tryOffice(who, it); rec.Code != 409 || !strings.Contains(rec.Body.String(), "download it instead") {
 			t.Errorf("a large file: %d %s", rec.Code, rec.Body)
 		}
+	}
+	// A visitor's page offers the download, and no trying again: it stays too large.
+	page := g.get(visitor, g.officePage(it)+"?lang=hu").Body.String()
+	at := fmt.Sprintf("%s%s/items/%d", PublicPrefix, g.token, it.ID)
+	if !strings.Contains(page, `href="`+at+`/download?lang=hu" download>Letöltés</a>`) || strings.Contains(page, at+"/edit") || !strings.Contains(page, "Offer.docx") {
+		t.Errorf("a visitor's page for a large file: %s", page)
 	}
 	for _, e := range []editorAt{guest, link} {
 		if got := g.do("POST", e.page(), e.form(), "Origin", driveOrigin); got.code != 409 {

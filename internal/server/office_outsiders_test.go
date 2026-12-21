@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/neonjelly-co/superit-drive/internal/index"
@@ -69,7 +70,7 @@ func newOfficeWorld(t *testing.T) *officeWorld {
 	w.must(err)
 	inside, _ := url.Parse("http://superit-office:9980/hosting/discovery")
 	outside, _ := url.Parse("https://office-guests.example.com")
-	w.s.office = &OfficeConfig{Public: public, WOPI: wopi, Discovery: fixedDiscovery{disc}, Inside: inside, Outside: outside, Outsiders: true}
+	w.s.office = &OfficeConfig{Public: public, WOPI: wopi, Discovery: fixedDiscovery{disc}, Inside: inside, Outside: outside}
 	w.s.log = slog.New(slog.NewTextHandler(w.log, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	w.s.editors[0] = w.s.officeEditor()
 	w.h, w.wopi = w.s.Handler(), w.s.WOPIHandler()
@@ -858,12 +859,30 @@ func TestNoSecretInTheLogOrAnAnswer(t *testing.T) {
 	}
 }
 
-// Superit Office takes outsiders only where it has an address for them, and is said to: otherwise nothing of it is there
+// A guest starts a new file from the same blank ones as a member, at an address they can reach: only when signed in, and
+// only these.
+func TestAGuestsBlankFiles(t *testing.T) {
+	w := newOfficeWorld(t)
+	w.s.ui = fstest.MapFS{"templates/blank.docx": {Data: []byte("a blank document")}, "templates/blank.xlsx": {Data: []byte("a blank sheet")},
+		"templates/other.docx": {Data: []byte("x")}, "index.html": {Data: []byte("the members' page")}}
+	if rec := w.get(anna, GuestPrefix+"/templates/blank.docx"); rec.Code != 200 || rec.Body.String() != "a blank document" {
+		t.Errorf("a guest's blank document: %d %s", rec.Code, rec.Body)
+	}
+	for _, name := range []string{"other.docx", "..%2Findex.html", "blank.docx/x", ""} {
+		if rec := w.get(anna, GuestPrefix+"/templates/"+name); rec.Code == 200 {
+			t.Errorf("a guest was given %q: %s", name, rec.Body)
+		}
+	}
+	if rec := w.get(visitor, GuestPrefix+"/templates/blank.docx"); rec.Code == 200 {
+		t.Errorf("a blank document for nobody: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// Superit Office takes outsiders only where it has an address for them, and they are not kept from the editors: otherwise nothing of it is there
 // for them, and a token for one does nothing.
 func TestOfficeTakesNoOutsidersWithoutAnAddressForThem(t *testing.T) {
 	for name, without := range map[string]func(*officeWorld){
 		"without an address":        func(w *officeWorld) { w.s.office.Outside = nil },
-		"not yet switched on":       func(w *officeWorld) { w.s.office.Outsiders = false },
 		"DRIVE_OUTSIDE_EDITORS off": func(w *officeWorld) { w.s.outsideEditors = false },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -889,6 +908,9 @@ func TestOfficeTakesNoOutsidersWithoutAnAddressForThem(t *testing.T) {
 			}
 			if rec := w.get(anna, GuestPrefix+"/api/editors"); rec.Code != 200 || strings.Contains(rec.Body.String(), "office") {
 				t.Errorf("the guests' interface is offered the editor: %d %s", rec.Code, rec.Body)
+			}
+			if rec := w.get(anna, GuestPrefix+"/templates/blank.docx"); rec.Code != 404 {
+				t.Errorf("a guest's blank document: %d %s", rec.Code, rec.Body)
 			}
 			for _, rt := range w.s.editorRoutes() {
 				if rt.office != 0 || strings.HasSuffix(rt.pattern, "/edit") && (rt.guest || rt.link != "") {

@@ -116,7 +116,7 @@ func Run(ctx context.Context, getenv func(string) string, version string, log *s
 	var officeConfig *server.OfficeConfig
 	if s.Office != nil {
 		officeConfig = &server.OfficeConfig{Public: s.Office.URL, WOPI: s.Office.WOPIAddress, Discovery: discovery,
-			Inside: s.Office.DiscoveryURL, Outside: s.Office.OutsideURL, Outsiders: clock.OfficeOutsiders()}
+			Inside: s.Office.DiscoveryURL, Outside: s.Office.OutsideURL}
 	}
 	// The rooms of open drawings. Everything in them is saved as the Drive stops, at the same time as the last requests
 	// end (below), and before the index closes. What is not saved within savingMost is only in the browsers then.

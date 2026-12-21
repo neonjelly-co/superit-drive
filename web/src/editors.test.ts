@@ -184,6 +184,34 @@ describe("for a guest, an editor in the list", () => {
 		expect(html).toContain("/s/guest/api/places/1/items/5/download");
 	});
 
+	test("Superit Office's new files start from a blank one the guest can reach, and go in as an upload of theirs", async () => {
+		const asked: string[] = [];
+		const { fetch } = globalThis;
+		const upload = api.api.upload;
+		globalThis.fetch = (async (at: string) => (asked.push(at), new Response("blank"))) as unknown as typeof fetch;
+		const sent: unknown[] = [];
+		api.api.upload = (async (...a: unknown[]) => (sent.push(a[0], a[1], a[3], a[4]), { id: 9 })) as unknown as typeof upload;
+		try {
+			const office = editors.editors[0] as Editor;
+			await editors.startNew({ editor: office, file: office.newFiles[0] as Editor["newFiles"][number] }, 3, 4);
+		} finally {
+			globalThis.fetch = fetch;
+			api.api.upload = upload;
+		}
+		expect(asked).toEqual(["/s/guest/templates/blank.docx"]);
+		expect(sent).toEqual([3, 4, "Untitled document.docx", "keep-both"]);
+		expect(went.at(-1)).toBe("/s/guest/edit?place=3&item=9");
+	});
+
+	test("closing the editor leads to the page the person came from, and never out of the Drive", async () => {
+		const { cameFrom } = await import("./components/office-editor");
+		const here = { origin: "https://files.example.com", href: "https://files.example.com/s/guest/edit?place=1&item=5" };
+		const folder = "https://files.example.com/s/guest/?place=1&item=2";
+		expect(cameFrom(folder, here, "/s/guest")).toBe(folder);
+		for (const other of ["", here.href, "https://files.example.com/", "https://files.example.com.evil.example/s/guest/", "https://mail.example.com/"])
+			expect(cameFrom(other, here, "/s/guest")).toBe("/s/guest/");
+	});
+
 	test("shows its page to a guest who is signed in", () => {
 		Object.assign(location, { pathname: "/s/guest/sketch", search: "?place=1&item=5" });
 		expect(at([])).toBe("The sketch 5 in 1");

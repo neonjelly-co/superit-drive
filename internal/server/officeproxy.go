@@ -640,9 +640,13 @@ func (s *Server) passOffice(w http.ResponseWriter, r *http.Request, a officeAske
 	if r.Method == http.MethodPost && a.route != officePage {
 		out.ContentLength = r.ContentLength
 	}
-	// Read here: the page, for its address, and what was copied, which holds it.
-	if a.route == officePage || a.route == officeCopied {
+	languages := a.route == officeAsset && officeLanguages.MatchString(a.path)
+	// Read here: the page and the lists of its languages, for their addresses, and what was copied, which holds it.
+	if a.route == officePage || a.route == officeCopied || languages {
 		out.Header.Set("Accept-Encoding", "identity")
+	}
+	if languages {
+		out.Header.Del("Range") // read whole, or not at all
 	}
 	if a.route == officePage {
 		out.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -667,6 +671,19 @@ func (s *Server) passOffice(w http.ResponseWriter, r *http.Request, a officeAske
 			return
 		}
 		res.Header.Set("Content-Length", strconv.Itoa(len(page)))
+	}
+	if languages && res.StatusCode == http.StatusOK {
+		res.Header.Del("Content-Length") // not the length it has here
+		if r.Method == http.MethodGet {
+			if page, err = io.ReadAll(io.LimitReader(res.Body, officePageMost+1)); err == nil && len(page) > officePageMost {
+				err = errors.New("the list of its languages is not as the Drive knows it")
+			}
+			if err != nil {
+				s.officeSilent(w, r, err)
+				return
+			}
+			page = officeUnder(page, r.PathValue("ticket"))
+		}
 	}
 	h := w.Header()
 	for _, name := range officeAnswers {
@@ -718,6 +735,8 @@ var (
 	officeFraming     = regexp.MustCompile(`frame-ancestors[^;]*`)
 	officeServiceRoot = regexp.MustCompile(`(data-service-root\s*=\s*")[^"]*"`)
 	officeOwnAddress  = regexp.MustCompile(`(["'(])/browser/`)
+	// officeLanguages are the lists of where the page finds its words in each language.
+	officeLanguages = regexp.MustCompile(`/l10n/(?:[a-z]+-)?localizations\.json$`)
 )
 
 // officeAddresses is s with the members' address of the editor, for pages and for connections, replaced by the outsiders'.
@@ -742,8 +761,13 @@ func (s *Server) officePageHere(page []byte, ticket string) ([]byte, error) {
 		return nil, errors.New("its page is not as the Drive knows it")
 	}
 	page = []byte(s.officeAddresses(string(page)))
-	page = officeOwnAddress.ReplaceAll(page, []byte("${1}"+string(root)+"/browser/"))
+	page = officeUnder(page, ticket)
 	return officeServiceRoot.ReplaceAll(page, []byte("${1}"+string(root)+`"`)), nil
+}
+
+// officeUnder is what the editor sent with the addresses of its own files under the ticket. A ticket has no "$" in it.
+func officeUnder(in []byte, ticket string) []byte {
+	return officeOwnAddress.ReplaceAll(in, []byte("${1}"+OfficePrefix+"/"+ticket+"/browser/"))
 }
 
 // officeSilent answers when the editor did not, or not as it should. Anyone with a link can have this logged, so it is

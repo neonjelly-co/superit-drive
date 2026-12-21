@@ -283,11 +283,13 @@ func (s *Server) visitorPage(w http.ResponseWriter, r *http.Request, c call) {
 }
 
 // sharer says who shared what a link is on, as a visitor reads it in the language l: the display name of the member who
-// made it, and never their email address or user id. Without a name (they have none, or have left the project), the
-// project's.
+// made it, and never their email address or user id. Without a name to show (ownName), or when they have left the
+// project, the project's.
 func (s *Server) sharer(l index.Link, in text.Lang) string {
-	if m, ok := s.members.Current().Lookup(l.MadeBy); ok && strings.TrimSpace(m.DisplayName) != "" {
-		return sharedBy.In(in, strings.TrimSpace(m.DisplayName))
+	if m, ok := s.members.Current().Lookup(l.MadeBy); ok {
+		if name, ok := ownName(m); ok {
+			return sharedBy.In(in, name)
+		}
 	}
 	return sharedFrom.In(in, s.project)
 }
@@ -321,8 +323,9 @@ func (s *Server) visitorRefusal(w http.ResponseWriter, r *http.Request, status i
 
 // visitorView is what a visitor's page shows.
 type visitorView struct {
-	// Heading and Message are for a page that says why something did not work, instead of the rest.
-	Heading, Message string
+	// Heading and Message are for a page that says why something did not work, instead of the rest. When it is about a file
+	// that they may still download, the page has its Name and Download, and Again is where to try it again, if anywhere.
+	Heading, Message, Again string
 
 	// By says who shared it.
 	By string
@@ -360,6 +363,8 @@ func (s *Server) renderVisitor(w http.ResponseWriter, r *http.Request, status in
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
 	h.Set("Content-Language", l.Code())
+	// Its own, whatever the route's is: this page also says why an editor's page was refused.
+	h.Set("Content-Security-Policy", visitorPolicy)
 	if v.Send && !v.Full {
 		h.Set("Content-Security-Policy", s.sendPolicy)
 	}
@@ -476,6 +481,10 @@ const visitorHTML = `<!doctype html>
 {{- if .Message}}
 <h1>{{.Heading}}</h1>
 <p class="note">{{.Message}}</p>
+{{- if .Download}}
+<p class="note">{{.Name}}</p>
+<p class="actions">{{if .Again}}<a class="button quiet" href="{{.Again}}">{{.W.TryAgain}}</a>{{end}}<a class="button" href="{{.Download}}" download>{{.W.Download}}</a></p>
+{{- end}}
 {{- else}}
 <p class="by">{{.By}}</p>
 {{- if .Crumbs}}

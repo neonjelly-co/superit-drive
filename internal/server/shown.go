@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/neonjelly-co/superit-drive/internal/members"
 	"github.com/neonjelly-co/superit-drive/internal/nickname"
 	"github.com/neonjelly-co/superit-drive/internal/text"
 )
@@ -15,7 +16,7 @@ import (
 // shownName is what everyone who has a document or a drawing open sees the person of the call c called, in the language given: never an
 // email address or an id, whoever looks, as the others may be from anywhere.
 //
-// A member has their display name; without one, or with one that holds an address or is their id, a made-up name. A guest and a visitor
+// A member has their display name; without one they can be shown by (ownName), a made-up name. A guest and a visitor
 // always have a made-up one, and "(guest)" or "(visitor)" after it, so that nobody passes for a member. A member's and a
 // guest's is always the same. Several people may come with one link, so a visitor's is by opening: a word that stays the
 // same while they have the document open, also when they connect again, and is another for everyone else.
@@ -27,10 +28,16 @@ func (s *Server) shownName(c call, opening string, in text.Lang) string {
 	case c.guest != nil:
 		return guestShown.In(in, made("guest|"+strconv.FormatInt(c.guest.ID, 10)))
 	}
-	if name := strings.TrimSpace(c.member.DisplayName); name != "" && !holdsAddress(name) && !strings.EqualFold(name, c.member.UserID) {
+	if name, ok := ownName(c.member); ok {
 		return name
 	}
 	return made("member|" + c.member.UserID)
+}
+
+// ownName is a member's display name, when they have one that tells others neither their email address nor their id.
+func ownName(m members.Member) (name string, ok bool) {
+	name = strings.TrimSpace(m.DisplayName)
+	return name, name != "" && !holdsAddress(name) && !strings.EqualFold(name, m.UserID)
 }
 
 // nameKey is the key of the made-up names, made from the header secret: without it, a name cannot be tried against an id.
