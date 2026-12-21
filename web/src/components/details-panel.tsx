@@ -1,8 +1,8 @@
 import { Download, ExternalLink, FolderInput, FolderOpen, MapPin, PenLine, Trash2 } from "lucide-react";
 import { type Action, api, type FolderRef, type Item } from "../api";
 import { formatChangedFull, formatSize } from "../format";
+import { editorHref, useEditorOf } from "../editors";
 import { fill, t } from "../i18n";
-import { officeHref, useOfficeFile } from "../office";
 import { AccessSection } from "./access-section";
 import { Button } from "./button";
 import { FileIcon } from "./file-icon";
@@ -48,7 +48,7 @@ export function DetailsPanel(props: Props) {
 	const rename = onRename && can.includes("rename");
 	const move = onMove && can.includes("move");
 	const remove = onDelete && can.includes("delete");
-	const office = useOfficeFile(item.name);
+	const editor = useEditorOf(item.name);
 	return (
 		<SidePanel label={t.details.label} closeLabel={t.details.close} onClose={onClose}>
 			<div className="flex items-start gap-3 pr-8 max-md:pr-12">
@@ -116,9 +116,9 @@ export function DetailsPanel(props: Props) {
 						</>
 					) : (
 						<>
-							{office && (
-								<a href={officeHref(placeId, item.id)} className={link}>
-									<ExternalLink aria-hidden className="size-4" /> {can.includes("edit") ? t.office.editInBrowser : t.office.openInBrowser}
+							{editor && (
+								<a href={editorHref(editor, placeId, item.id)} className={link}>
+									<ExternalLink aria-hidden className="size-4" /> {can.includes("edit") ? t.editors.editInBrowser : t.editors.openInBrowser}
 								</a>
 							)}
 							{item.opens && (

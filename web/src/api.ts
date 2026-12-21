@@ -8,6 +8,9 @@ import { lang, t } from "./i18n";
  */
 let base = "/api";
 
+/** What the addresses of the editors' pages start with: nothing for members, the public prefix's part for guests. */
+export const pagesRoot = () => base.slice(0, -"/api".length);
+
 /** Makes every call go to the guests' API: the guests' page calls it once, before anything else. */
 export function forGuests() {
 	base = "/s/guest/api";
@@ -557,8 +560,8 @@ const sessionPath = (placeId: number, id: string) => `${base}/places/${placeId}/
 
 export const api = {
 	me: () => call<Me>("GET", `${base}/me`),
-	/** Whether documents can be edited in the browser, and which extensions open there. */
-	office: () => call<{ available: boolean; extensions: string[] }>("GET", `${base}/office`),
+	/** The editors available to whoever is signed in, a guest too, and the files each opens, by their extensions. */
+	editors: () => call<{ editors: { name: string; extensions: string[] }[] }>("GET", `${base}/editors`).then((r) => r.editors),
 	/** What the editor page posts into the editor for one file. */
 	openInOffice: (placeId: number, itemId: number) =>
 		call<{ editorUrl: string; accessToken: string; accessTokenTtl: number; canWrite: boolean; name: string }>(
@@ -711,6 +714,7 @@ export const api = {
 export type GuestAction =
 	| "list-as-guest"
 	| "download-as-guest"
+	| "edit-as-guest"
 	| "upload-as-guest"
 	| "make-folder-as-guest"
 	| "rename-as-guest"

@@ -76,6 +76,11 @@ export const hu: Messages = {
 		sharedHint: "Kattints egy névre a megnyitásához. Ha a sor másik részére kattintasz, a részletei jelennek meg.",
 		sharedHintPhone: "Koppints egy névre a megnyitásához, vagy a ⋯ gombra a részleteiért.",
 	},
+	editors: {
+		editInBrowser: "Szerkesztés a böngészőben",
+		openInBrowser: "Megnyitás a böngészőben",
+		couldNotStart: "A fájlt nem sikerült létrehozni. Próbáld újra.",
+	},
 	office: {
 		document: "Dokumentum",
 		spreadsheet: "Táblázat",
@@ -83,12 +88,9 @@ export const hu: Messages = {
 		untitledDocument: "Névtelen dokumentum.docx",
 		untitledSpreadsheet: "Névtelen táblázat.xlsx",
 		untitledPresentation: "Névtelen bemutató.pptx",
-		editInBrowser: "Szerkesztés a böngészőben",
-		openInBrowser: "Megnyitás a böngészőben",
 		back: "Vissza a Drive-ba",
 		opening: "Megnyitás…",
 		couldNotOpen: "Ezt a fájlt nem lehet megnyitni a böngészőben.",
-		couldNotStart: "A fájlt nem sikerült létrehozni. Próbáld újra.",
 	},
 	views: {
 		searchTitle: (q) => `Keresés: „${q}”`,

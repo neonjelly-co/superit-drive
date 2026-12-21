@@ -31,9 +31,9 @@ import { Sidebar } from "./components/sidebar";
 import { TrashList, type TrashRow } from "./components/trash-list";
 import { UploadsPanel } from "./components/uploads-panel";
 import { Wordmark } from "./components/wordmark";
+import { startNew, useEditorList } from "./editors";
 import { t } from "./i18n";
 import { hrefOf, useWhere, type Where } from "./location";
-import { createOfficeFile, type OfficeKind, officeHref, setOfficeExtensions } from "./office";
 import { freeName } from "./names";
 import { useNarrow } from "./narrow";
 import { droppedFiles, useUploads } from "./uploads";
@@ -84,10 +84,7 @@ export function App() {
 	const queryClient = useQueryClient();
 	const narrow = useNarrow();
 	const me = useQuery({ queryKey: ["me"], queryFn: api.me });
-	const office = useQuery({ queryKey: ["office"], queryFn: api.office, staleTime: 60_000 });
-	useEffect(() => {
-		if (office.data) setOfficeExtensions(office.data.extensions);
-	}, [office.data]);
+	useEditorList();
 	const places = useQuery({ queryKey: ["places"], queryFn: api.places });
 	const members = useQuery({ queryKey: ["members"], queryFn: api.members });
 	const [where, go] = useWhere();
@@ -603,12 +600,12 @@ export function App() {
 				inShared={inPart}
 				onUpload={canUpload ? uploads.add : undefined}
 				onNewFolder={inFiles && can.includes("make-folder") ? () => setDialog("new-folder") : undefined}
-				onNewOffice={
-					inFiles && office.data?.available && can.includes("upload")
-						? (kind: OfficeKind) => {
-								void createOfficeFile(placeId as number, folderId, kind)
-									.then((id) => window.location.assign(officeHref(placeId as number, id)))
-									.catch((e: unknown) => say({ text: e instanceof ApiError ? e.message : t.office.couldNotStart, failed: true }));
+				onNewFile={
+					inFiles && can.includes("upload")
+						? (kind) => {
+								startNew(kind, placeId as number, folderId).catch((e: unknown) =>
+									say({ text: e instanceof ApiError ? e.message : t.editors.couldNotStart, failed: true }),
+								);
 							}
 						: undefined
 				}

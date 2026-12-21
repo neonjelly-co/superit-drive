@@ -1,7 +1,7 @@
 import { MoreHorizontal } from "lucide-react";
 import { type PointerEvent, type ReactNode, useRef } from "react";
 import { api, type Item } from "../api";
-import { officeHref, useOfficeFile } from "../office";
+import { editorHref, useEditorOf } from "../editors";
 import { FileIcon } from "./file-icon";
 
 /** How long a finger stays on a row before it counts as press and hold. */
@@ -78,7 +78,7 @@ type Props = {
  */
 export function PhoneRow({ item, line, open, onDetails, detailsLabel, selecting, ticked, onTick, tickLabel, onHold, end, longLine }: Props) {
 	const hold = useHold(selecting ? undefined : onHold);
-	const office = useOfficeFile(item.name);
+	const editorOfName = useEditorOf(item.name);
 	const body = (
 		<>
 			<FileIcon item={item} />
@@ -98,12 +98,12 @@ export function PhoneRow({ item, line, open, onDetails, detailsLabel, selecting,
 		);
 	} else if (open && "file" in open) {
 		const f = open.file;
-		const inOffice = office && f.kind === "file";
+		const editor = f.kind === "file" ? editorOfName : undefined;
 		opener = (
 			<a
-				href={inOffice ? officeHref(open.placeId, f.id) : f.opens ? api.openUrl(open.placeId, f.id) : api.downloadUrl(open.placeId, f.id)}
-				{...(inOffice || !f.opens ? {} : { target: "_blank", rel: "noopener noreferrer" })}
-				{...(!inOffice && !f.opens ? { download: true } : {})}
+				href={editor ? editorHref(editor, open.placeId, f.id) : f.opens ? api.openUrl(open.placeId, f.id) : api.downloadUrl(open.placeId, f.id)}
+				{...(editor || !f.opens ? {} : { target: "_blank", rel: "noopener noreferrer" })}
+				{...(!editor && !f.opens ? { download: true } : {})}
 				className={target}
 			>
 				{body}

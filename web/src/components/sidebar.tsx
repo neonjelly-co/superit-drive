@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
-import { FileSpreadsheet, FileText, FolderOpen, FolderPlus, FolderUp, Plus, Presentation, ShieldCheck, Trash2, Upload, Users, X } from "lucide-react";
-import type { OfficeKind } from "../office";
+import { FolderOpen, FolderPlus, FolderUp, Plus, ShieldCheck, Trash2, Upload, Users, X } from "lucide-react";
 import { type MouseEvent, useEffect, useRef } from "react";
 import { api, type Place } from "../api";
+import { type Editor, type NewFile, useNewFiles } from "../editors";
 import { formatCapacity, formatSize } from "../format";
 import { t } from "../i18n";
 import { hrefOf, type Where } from "../location";
@@ -27,8 +27,8 @@ type Props = {
 	onUpload?: (chosen: Chosen[]) => void;
 	/** Called for "New folder"; undefined while there is no folder to make one in (such as in the trash). */
 	onNewFolder?: () => void;
-	/** Called for a new document, spreadsheet or presentation; undefined while editing is off or uploading is not allowed. */
-	onNewOffice?: (kind: OfficeKind) => void;
+	/** Called for a new file of a kind an editor makes, such as a document; undefined while uploading is not allowed. */
+	onNewFile?: (kind: { editor: Editor; file: NewFile }) => void;
 	/** Called for "New shared folder". */
 	onNewSharedFolder: () => void;
 	/** True for a project admin: "Sharing and space", what they oversee. */
@@ -39,8 +39,8 @@ type Props = {
 };
 
 /**
- * The left sidebar of layout D: from the top, Upload (files, or a whole folder where the browser offers it) and New
- * folder, My files, the shared folders by name, New shared folder, Shared with me, Trash, for a project admin "Sharing
+ * The left sidebar of layout D: from the top, Upload (files, or a whole folder where the browser offers it), New
+ * folder and a button for each kind of file the available editors make, My files, the shared folders by name, New shared folder, Shared with me, Trash, for a project admin "Sharing
  * and space", the storage meter, and the switch to the other language at the bottom.
  *
  * On a phone it is behind the menu button: a drawer from the left over the page, which closes when the person goes
@@ -48,7 +48,8 @@ type Props = {
  * files and photos; a whole folder is offered only where the browser can choose one.
  */
 export function Sidebar(props: Props) {
-	const { project, where, go, sharedFolders, inShared, onUpload, onNewFolder, onNewOffice, onNewSharedFolder, oversees, open, onClose } = props;
+	const { project, where, go, sharedFolders, inShared, onUpload, onNewFolder, onNewFile, onNewSharedFolder, oversees, open, onClose } = props;
+	const newFiles = useNewFiles();
 	const chooser = useRef<HTMLInputElement>(null);
 	const folderChooser = useRef<HTMLInputElement>(null);
 	const panel = useRef<HTMLElement>(null);
@@ -141,19 +142,12 @@ export function Sidebar(props: Props) {
 					<Button className="justify-start" disabled={!onNewFolder} onClick={onNewFolder && pick(onNewFolder)}>
 						<FolderPlus aria-hidden /> {t.sidebar.newFolder}
 					</Button>
-					{onNewOffice && (
-						<>
-							<Button className="justify-start" onClick={pick(() => onNewOffice("document"))}>
-								<FileText aria-hidden /> {t.office.document}
+					{onNewFile &&
+						newFiles.map((n) => (
+							<Button key={`${n.editor.name} ${n.file.name}`} className="justify-start" onClick={pick(() => onNewFile(n))}>
+								<n.file.icon aria-hidden /> {n.file.label()}
 							</Button>
-							<Button className="justify-start" onClick={pick(() => onNewOffice("spreadsheet"))}>
-								<FileSpreadsheet aria-hidden /> {t.office.spreadsheet}
-							</Button>
-							<Button className="justify-start" onClick={pick(() => onNewOffice("presentation"))}>
-								<Presentation aria-hidden /> {t.office.presentation}
-							</Button>
-						</>
-					)}
+						))}
 				</div>
 				<nav aria-label={t.sidebar.places} className="mt-4 space-y-0.5">
 					<a

@@ -3,7 +3,7 @@
 // the top). It calls only the guests' API (under /s/guest/api), where the Drive decides everything again.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, Download, ExternalLink, Folder, FolderInput, FolderPlus, LogOut, PenLine, Trash2, Upload } from "lucide-react";
-import { type FormEvent, type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, Suspense, useCallback, useEffect, useId, useRef, useState } from "react";
 import { ApiError, api, type FolderRef, type GuestItem, guestApi } from "./api";
 import { Button } from "./components/button";
 import { ConflictDialog } from "./components/conflict-dialog";
@@ -13,6 +13,7 @@ import { FileIcon } from "./components/file-icon";
 import { NameDialog } from "./components/name-dialog";
 import { UploadsPanel } from "./components/uploads-panel";
 import { Wordmark } from "./components/wordmark";
+import { editorAddress, editorHref, startNew, useEditorList, useEditorOf, useNewFiles } from "./editors";
 import { formatChanged, formatDayMonth, formatSize } from "./format";
 import { fill, t } from "./i18n";
 import { touchOnly } from "./narrow";
@@ -100,6 +101,16 @@ export function GuestApp() {
 	if (!me.isPending) out.current = signedOut(me.error);
 	if (out.current) return <SignIn onSignedIn={() => void queryClient.resetQueries()} />;
 	if (me.isPending) return <Page>{t.common.loading}</Page>;
+	// An editor's page, once they are signed in; until then the sign-in is there, and its link leads to the file's own
+	// page. Asking again who this is may fail for a moment, which must not close what they are working on.
+	const editing = editorAddress();
+	if (editing && me.data) {
+		return (
+			<Suspense>
+				<editing.editor.Page placeId={editing.placeId} itemId={editing.itemId} />
+			</Suspense>
+		);
+	}
 	if (me.error) return <Page><Problem error={me.error} /></Page>;
 	return <SignedIn address={me.data.address} project={me.data.project} />;
 }
@@ -245,6 +256,7 @@ function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
 function SignedIn({ address, project }: { address: string; project: string }) {
 	const queryClient = useQueryClient();
 	const [where, go] = useWhere();
+	useEditorList();
 	const signOut = async () => {
 		await guestApi.signOut().catch(() => undefined);
 		window.history.replaceState(null, "", "./");
@@ -309,12 +321,9 @@ function Shared({ go, project }: { go: (w: Where) => void; project: string }) {
 									{[it.sharedBy, it.role === "editor" ? t.common.editor : t.common.viewer, ...(it.until ? [t.guest.until(formatDayMonth(it.until))] : [])].join(" · ")}
 								</p>
 							</div>
+							{it.kind === "file" && <OpenInEditor place={it.place} item={it} className={sharedLink} />}
 							{it.kind === "file" && (
-								<a
-									href={api.downloadUrl(it.place, it.id)}
-									download
-									className="inline-flex shrink-0 items-center text-sm font-semibold underline-offset-4 hover:underline max-md:min-h-11"
-								>
+								<a href={api.downloadUrl(it.place, it.id)} download className={sharedLink}>
 									{t.common.download}
 								</a>
 							)}
@@ -323,6 +332,34 @@ function Shared({ go, project }: { go: (w: Where) => void; project: string }) {
 				</ul>
 			)}
 		</>
+	);
+}
+
+const sharedLink = "inline-flex shrink-0 items-center text-sm font-semibold underline-offset-4 hover:underline max-md:min-h-11";
+
+/** Open for a file that an editor opens, on the guests' page: it says whether they may change it there. */
+function OpenInEditor({ place, item, className, icon }: { place: number; item: GuestItem; className: string; icon?: ReactNode }) {
+	const editor = useEditorOf(item.name);
+	if (!editor) return null;
+	return (
+		<a href={editorHref(editor, place, item.id)} className={className}>
+			{icon}
+			{item.can.includes("edit-as-guest") ? t.editors.editInBrowser : t.editors.openInBrowser}
+		</a>
+	);
+}
+
+/** A file's name in a folder's list: it opens in its editor, or in a new tab when the browser shows it, or downloads. */
+function FileName({ place, item }: { place: number; item: GuestItem }) {
+	const editor = useEditorOf(item.name);
+	return (
+		<a
+			href={editor ? editorHref(editor, place, item.id) : item.opens ? api.openUrl(place, item.id) : api.downloadUrl(place, item.id)}
+			{...(editor ? {} : item.opens ? { target: "_blank", rel: "noopener noreferrer" } : { download: true })}
+			className="block max-w-full truncate font-semibold underline-offset-4 hover:underline max-md:flex max-md:min-h-11 max-md:items-center"
+		>
+			{item.name}
+		</a>
 	);
 }
 
@@ -353,6 +390,7 @@ function ItemView({ place, itemId, go }: { place: number; itemId: number; go: (w
 				</div>
 			</div>
 			<p className="mt-6 flex flex-wrap gap-2">
+				<OpenInEditor place={place} item={it} className={linkButton} icon={<ExternalLink aria-hidden className="size-4" />} />
 				{it.opens && (
 					<a href={api.openUrl(place, it.id)} target="_blank" rel="noopener noreferrer" className={linkButton}>
 						<ExternalLink aria-hidden className="size-4" /> {t.common.open}
@@ -422,6 +460,7 @@ function FolderView({ place, folder, above, go }: { place: number; folder: Guest
 	const chooser = useRef<HTMLInputElement>(null);
 	const can = listing.data?.can ?? folder.can;
 	const canUpload = can.includes("upload-as-guest");
+	const newFiles = useNewFiles();
 	const path = listing.data?.path ?? [...above, { id: folder.id, name: folder.name }];
 	const changed = () => {
 		void queryClient.invalidateQueries({ queryKey: key });
@@ -466,6 +505,18 @@ function FolderView({ place, folder, above, go }: { place: number; folder: Guest
 						<FolderPlus aria-hidden /> {t.guest.newFolder}
 					</Button>
 				)}
+				{canUpload &&
+					newFiles.map((n) => (
+						<Button
+							key={`${n.editor.name} ${n.file.name}`}
+							onClick={() => {
+								setProblem(undefined);
+								startNew(n, place, folder.id).catch((e: unknown) => setProblem(e instanceof ApiError ? e.message : t.editors.couldNotStart));
+							}}
+						>
+							<n.file.icon aria-hidden /> {n.file.label()}
+						</Button>
+					))}
 				<a href={api.zipUrl(place, folder.id)} download className={linkButton}>
 					<Download aria-hidden className="size-4" /> {t.guest.downloadAll}
 				</a>
@@ -495,13 +546,7 @@ function FolderView({ place, folder, above, go }: { place: number; folder: Guest
 										{it.name}
 									</button>
 								) : (
-									<a
-										href={it.opens ? api.openUrl(place, it.id) : api.downloadUrl(place, it.id)}
-										{...(it.opens ? { target: "_blank", rel: "noopener noreferrer" } : { download: true })}
-										className="block max-w-full truncate font-semibold underline-offset-4 hover:underline max-md:flex max-md:min-h-11 max-md:items-center"
-									>
-										{it.name}
-									</a>
+									<FileName place={place} item={it} />
 								)}
 								<p className="text-sm text-muted-foreground tabular-nums">
 									{[it.size !== undefined ? formatSize(it.size) : "", it.changed ? formatChanged(it.changed) : ""].filter(Boolean).join(" · ")}

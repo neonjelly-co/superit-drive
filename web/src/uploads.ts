@@ -480,3 +480,25 @@ async function walk(entry: FileSystemEntry, folders: string[], out: Chosen[]): P
 export function chosenFolder(files: File[]): Chosen[] {
 	return files.map((file) => ({ file, folders: file.webkitRelativePath.split("/").slice(0, -1) }));
 }
+
+/**
+ * Uploads a small new file made by the page (a blank document, say) into a folder (null: the place's top folder), and
+ * returns its id. A name already there keeps both. A busy Drive is asked again with the same turn.
+ */
+export async function uploadNew(placeId: number, folderId: number | null, contents: Blob, name: string): Promise<number> {
+	const file = new File([contents], name);
+	const turn = crypto.randomUUID().replaceAll("-", "").slice(0, 32);
+	for (let tries = 0; tries < 8; tries++) {
+		try {
+			const uploaded = await api.upload(placeId, folderId, file, name, "keep-both", turn, () => {});
+			return uploaded.id;
+		} catch (e) {
+			if (e instanceof ApiError && e.more.busy) {
+				await new Promise((resolve) => setTimeout(resolve, (e.more.retryAfter ?? 2) * 1000));
+				continue;
+			}
+			throw e;
+		}
+	}
+	throw new ApiError(503, t.editors.couldNotStart);
+}

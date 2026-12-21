@@ -3,16 +3,6 @@ import { useEffect, useRef } from "react";
 import { api } from "../api";
 import { t } from "../i18n";
 
-/** The place and the file an /edit address names, or null when it does not. */
-export function editAddress(): { placeId: number; itemId: number } | null {
-	if (window.location.pathname !== "/edit") return null;
-	const query = new URLSearchParams(window.location.search);
-	const placeId = Number(query.get("place"));
-	const itemId = Number(query.get("item"));
-	if (!Number.isSafeInteger(placeId) || placeId <= 0 || !Number.isSafeInteger(itemId) || itemId <= 0) return null;
-	return { placeId, itemId };
-}
-
 /**
  * The editor page: the editor fills the screen, and its own title bar shows the file's name (where it can be renamed)
  * and the close button. The token is posted into the editor's frame, never put in the address. Closing the editor goes
