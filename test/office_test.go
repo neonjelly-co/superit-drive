@@ -3,6 +3,7 @@ package test
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"maps"
@@ -54,7 +55,7 @@ func TestTheRealOfficeForOutsiders(t *testing.T) {
 	if res.Status != http.StatusOK || strings.Contains(string(res.Body), "office.test") {
 		t.Fatalf("the editor's page: %d, and it may name the members' address: %.300s", res.Status, res.Body)
 	}
-	program := ""
+	program, languages := "", 0
 	t.Run("the page's own files", func(t *testing.T) {
 		files := regexp.MustCompile(`(?:src|href)="([^"#]+)"`).FindAllStringSubmatch(string(res.Body), -1)
 		if len(files) < 3 {
@@ -74,6 +75,20 @@ func TestTheRealOfficeForOutsiders(t *testing.T) {
 			if strings.HasSuffix(path, "/bundle.js") {
 				program = string(got.Body)
 			}
+			if strings.HasSuffix(path, "localizations.json") {
+				var lists map[string]any
+				if err := json.Unmarshal(got.Body, &lists); err != nil {
+					t.Fatalf("%s: %v", path, err)
+				}
+				words, _ := lists["hu"].(string)
+				if !strings.HasPrefix(words, base+"/browser/") || atEditor(t, d, http.MethodGet, words, "", nil).Status != http.StatusOK {
+					t.Errorf("%s has its Hungarian words at %q", path, words)
+				}
+				languages++
+			}
+		}
+		if languages == 0 {
+			t.Error("the page names no list of its languages")
 		}
 	})
 	t.Run("the page's program", func(t *testing.T) { nothingNewIn(t, program, src) })

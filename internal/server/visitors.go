@@ -361,6 +361,8 @@ func (s *Server) renderVisitor(w http.ResponseWriter, r *http.Request, status in
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
 	h.Set("Content-Language", l.Code())
+	// Its own, whatever the route's is: this page also says why an editor's page was refused.
+	h.Set("Content-Security-Policy", visitorPolicy)
 	if v.Send && !v.Full {
 		h.Set("Content-Security-Policy", s.sendPolicy)
 	}
