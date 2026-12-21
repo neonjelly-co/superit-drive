@@ -83,7 +83,7 @@ func readImage(s *scanner, dir string, most int64) (*image, error) {
 		return nil, &diskError{err}
 	}
 	img := &image{path: f.Name()}
-	out := bufio.NewWriterSize(f, 16<<10)
+	out := bufio.NewWriterSize(&synced{f: f}, 16<<10)
 	to := &counted{to: out, left: most}
 	var id, kind, data []byte
 	sep := byte('{')
@@ -138,6 +138,23 @@ func readImage(s *scanner, dir string, most int64) (*image, error) {
 }
 
 func (i *image) remove() { _ = os.Remove(i.path) }
+
+// synced writes a file so that never much of it is only in the page cache: the kernel counts that as the container's
+// memory, and cannot take it back before it is on the disk.
+type synced struct {
+	f *os.File
+	n int
+}
+
+const syncEvery = 1 << 20
+
+func (s *synced) Write(b []byte) (int, error) {
+	n, err := s.f.Write(b)
+	if s.n += n; err == nil && s.n >= syncEvery {
+		s.n, err = 0, s.f.Sync()
+	}
+	return n, err
+}
 
 func second(_ int, err error) error { return err }
 
