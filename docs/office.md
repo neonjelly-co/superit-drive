@@ -102,7 +102,8 @@ The last two carry no token in the editor's own page, so the open connection sta
 
 **What is passed on.** Only the paths above, with the query names the editor's page uses, each once. The path, the query and the
 headers sent to the editor are made anew, with no cookie, no `Drive-Secret`, `Remote-*` or `X-Forwarded-*`, and the
-members' address of the editor as `Host`. Converting, the console, figures, settings, signing and anything unknown are
+members' address of the editor as `Host`. In the page and in its lists of languages, the addresses of the
+editor's files are put under the ticket. Converting, the console, figures, settings, signing and anything unknown are
 answered 404.
 
 **The messages on the connection** are read, and passed on from a list, by their first word (`internal/office/messages.go`).
