@@ -42,6 +42,17 @@ var (
 		SheetGeometryData Signature StyleApply TextFormField TextFormFields TranslationProviders Vector VectorPrimitives
 		VectorRenderingFont VectorRenderingGraphics ViewAnnotations ViewAnnotationsPosition ViewRowColumnHeaders`)
 
+	// viewWhole are commands they may send besides, only word for word as the page sends them: the document as a PDF,
+	// which the page then downloads, and a dark or a light page, for themselves only. (An EPUB, or a PDF with choices, opens
+	// a dialog, which they could not answer.)
+	viewWhole = map[string]bool{
+		`.uno:ExportDirectToPDF {"SynchronMode":{"type":"boolean","value":false}}`: true,
+		`.uno:ChangeTheme {"NewTheme":{"type":"string","value":"Dark"}}`:           true,
+		`.uno:ChangeTheme {"NewTheme":{"type":"string","value":"Light"}}`:          true,
+		`.uno:InvertBackground {"NewTheme":{"type":"string","value":"Dark"}}`:      true,
+		`.uno:InvertBackground {"NewTheme":{"type":"string","value":"Light"}}`:     true,
+	}
+
 	// closedCommands are the commands that nobody from outside may send though they may change the file: those that reach
 	// past it, or run something. The editor may refuse them itself; that is not relied on. In lower case, as the editor
 	// takes a command's name in any.
@@ -123,7 +134,7 @@ func (s Sender) Passes(message []byte, whole bool) bool {
 			name := strings.ToLower(m[1])
 			return !closedCommands[name] && (!fromFile[name] || strings.TrimSpace(rest) == m[0])
 		}
-		return ended && viewCommands[m[1]] && (m[1] != "ExecuteSearch" || onlyFinds(rest))
+		return ended && (viewWhole[rest] || (viewCommands[m[1]] && (m[1] != "ExecuteSearch" || onlyFinds(rest))))
 	case "key":
 		return s.Change || (ended && movesAbout(rest))
 	}

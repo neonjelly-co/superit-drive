@@ -32,7 +32,7 @@ func (s *Server) officeHasRoom(w http.ResponseWriter, r *http.Request, c call) (
 		return true
 	}
 	if c.item.Size > officeOutsideMost {
-		s.refuse(w, r, http.StatusConflict, tooLargeHere)
+		s.notInOffice(w, r, c, http.StatusConflict, tooLargeTitle, tooLargeHere)
 		return false
 	}
 	var why text.Message
@@ -47,8 +47,25 @@ func (s *Server) officeHasRoom(w http.ResponseWriter, r *http.Request, c call) (
 		why = outsidersFull
 	}
 	w.Header().Set("Retry-After", "60")
-	s.refuse(w, r, http.StatusServiceUnavailable, why)
+	s.notInOffice(w, r, c, http.StatusServiceUnavailable, tooManyOpen, why)
 	return false
+}
+
+// notInOffice says why the editor does not open the file of the call c, which its person may download: a visitor's page
+// offers that, and opening it again when that may work later. The interface's page does the same for a guest and a
+// member, by the answer's status.
+func (s *Server) notInOffice(w http.ResponseWriter, r *http.Request, c call, status int, title, why text.Message) {
+	if c.link == nil {
+		s.refuse(w, r, status, why)
+		return
+	}
+	l, keep := text.Of(r), keepLang(r)
+	at := PublicPrefix + r.PathValue("token") + "/items/" + strconv.FormatInt(c.item.ID, 10)
+	v := visitorView{Heading: title.In(l), Message: why.In(l), Name: c.item.Name, Download: keep(at + "/download")}
+	if status == http.StatusServiceUnavailable {
+		v.Again = keep(at + "/edit")
+	}
+	s.renderVisitor(w, r, status, v)
 }
 
 // officeForOutsiders is the editor's page, at the address of the discovery document, at that of the person of a ticket.

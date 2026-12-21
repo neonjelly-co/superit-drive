@@ -84,9 +84,6 @@ type OfficeConfig struct {
 	// Inside is the address the Drive itself reaches the editor at, from the discovery address; Outside is the one
 	// guests and visitors reach it at, through the Drive (DRIVE_OUTSIDE_OFFICE_URL): nil when it takes none of them.
 	Inside, Outside *url.URL
-	// Outsiders says whether it takes them where Outside is set. The released Drive does not yet: the guests' page would
-	// offer New, which cannot make a file for them.
-	Outsiders bool
 }
 
 // Server answers the Drive's HTTP requests.

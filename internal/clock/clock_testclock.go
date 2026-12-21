@@ -90,7 +90,3 @@ func LinkFiles() (files int64, ok bool) {
 	}
 	return n, true
 }
-
-// OfficeOutsiders says whether Superit Office takes guests and visitors, where it has an address for them
-// (SUPERIT_DRIVE_TEST_OFFICE_OUTSIDERS=1).
-func OfficeOutsiders() bool { return os.Getenv("SUPERIT_DRIVE_TEST_OFFICE_OUTSIDERS") == "1" }

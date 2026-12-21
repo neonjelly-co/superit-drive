@@ -33,7 +33,8 @@ func TestTheRealOfficeForOutsiders(t *testing.T) {
 	b := d.As(bence)
 	place, _ := myFiles(t, d, bence)
 	folder := madeFolder(t, b, place, 0, "Clients")
-	offer := uploadedInto(t, b, place, folder.ID, "Offer.docx", smallDocument(t))
+	deep := madeFolder(t, b, place, madeFolder(t, b, place, folder.ID, "Bakery").ID, "2026")
+	offer := uploadedInto(t, b, place, deep.ID, "Offer.docx", smallDocument(t))
 	_, page := madeLink(t, d, b, place, folder.ID, false)
 	invited(t, b, place, folder.ID, anna, "editor", nil)
 	guest := withCookie(d, signedIn(t, d, smtp, anna)).From(d.Address)
@@ -87,7 +88,7 @@ func TestTheRealOfficeForOutsiders(t *testing.T) {
 			t.Errorf("a guest's document: %s", s)
 		}
 		stored := func() string {
-			document, _ := d.Storage.Get(t, "My files/"+bence.Email+"/Clients/Offer.docx")
+			document, _ := d.Storage.Get(t, "My files/"+bence.Email+"/Clients/Bakery/2026/Offer.docx")
 			return textOf(t, document)
 		}
 		looking.Send(t, "textinput id=0 text=ByAVisitor")
@@ -136,6 +137,32 @@ func TestTheRealOfficeForOutsiders(t *testing.T) {
 		}
 		editing.Send(t, "insertfile name="+url.QueryEscape(string(res.Body))+" type=graphic")
 		editing.Heard(t, "graphicselection: ")
+	})
+
+	t.Run("a guest makes a new document", func(t *testing.T) {
+		blank := guest.Get(t, "/s/guest/templates/blank.docx")
+		if blank.Status == http.StatusNotFound {
+			t.Skip("the interface is not built (make build), and the blank files are part of it")
+		}
+		res := guest.Do(t, http.MethodPost, guestItemPath(place, folder.ID, "/files?name=Untitled+document.docx&existing=keep-both"), bytes.NewReader(blank.Body))
+		if res.Status != http.StatusCreated {
+			t.Fatalf("a guest's new document: %d %s", res.Status, res.Body)
+		}
+		var made itemJSON
+		res.JSON(t, &made)
+		var opened officeOpened
+		if res = guest.Do(t, http.MethodPost, guestItemPath(place, made.ID, "/office"), nil); res.Status != http.StatusOK {
+			t.Fatalf("opening it: %d %s", res.Status, res.Body)
+		}
+		res.JSON(t, &opened)
+		s := openedIn(t, d, opened)
+		s.Send(t, "textinput id=0 text=WrittenByAGuest")
+		s.Send(t, "save dontTerminateEdit=1 dontSaveIfUnmodified=0")
+		harness.EventuallyWithin(t, 30*time.Second, "the new document is on the storage", func() bool {
+			document, _ := d.Storage.Get(t, "My files/"+bence.Email+"/Clients/Untitled document.docx")
+			return strings.Contains(textOf(t, document), "WrittenByAGuest")
+		})
+		s.Close()
 	})
 
 	// The editor takes the renamefile of someone who may not rename for the start of a rename that never ends, and from

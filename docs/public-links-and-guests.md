@@ -13,7 +13,7 @@ view link, in the list's sentence) that anyone with the link can.
 - **One link per item**, on a file or a folder, never on a place's top folder (a My files or a shared folder as a
   whole). A link is a **view link** or, on a folder only, an **upload-only link**; its kind is chosen when it is made,
   and changed (`PUT …/link`) at the same address. A view link on a folder covers everything in it, at any depth, and
-  nothing above it or beside it, and lets visitors see and download, nothing else.
+  nothing above it or beside it, and lets visitors see, open and download, nothing else.
 - **The address** is `DRIVE_ADDRESS` + `/s/` + a token of 192 random bits from `crypto/rand`, in base64url (32
   characters): it says nothing about the item. The index keeps only the token's SHA-256, so a copy or a backup of the
   index opens no link. The address is therefore given once, in the answer that makes the link: the details panel shows
@@ -88,6 +88,7 @@ GET    /s/{token}                          the page of what the link is on (an u
 GET    /s/{token}/items/{item}             the page of a folder (or a file) inside it
 GET    /s/{token}/items/{item}/download    a file, to be saved (as a member's download)
 GET    /s/{token}/items/{item}/open        a file shown in the browser, by the safe list (as a member's …/open)
+GET    /s/{token}/items/{item}/edit        a file in Superit Office, to read, where it takes visitors
 GET    /s/{token}/items/{item}/zip         a folder as one zip (as a member's …/zip, ?item=… too)
 POST   /s/{token}/files?name=…[&turn=…]    a file sent through an upload-only link (below)
 ```
@@ -105,7 +106,8 @@ script and nothing of the members' interface (but an upload-only link's: below):
 who shared it (the maker's display name, never an email address or user id; the project's name when the maker has none
 or has left), the item's name, the folders from the link's item down to the one shown (never anything above), "Download
 all as zip" for a folder, and what is in it: folders open their own page, files have Download, and Open when their kind
-opens in the browser. A folder's page lists at most 1,000 items (the zip holds them all). It lists what the index knows:
+opens in the browser, or in Superit Office where that takes visitors (see [Office documents](office.md#guests-and-visitors)):
+that page has a script and a frame, and a policy of its own. A folder's page lists at most 1,000 items (the zip holds them all). It lists what the index knows:
 what was put on the storage directly shows once a member has opened its folder, or the walk has passed it; the zip looks
 at the storage. It is in the visitor's language (see [Languages](using-the-drive.md#languages)), with a switch to the other one at the
 bottom.
@@ -284,7 +286,8 @@ passes the reverse proxy: everything of theirs is under `/s/guest`.
 - **What a guest may do** is decided in `internal/access`, with actions only guests have (`access.AsAGuest`), by the
   role their invitations give them: a viewer opens and downloads (a file, or a folder as a zip) what was given to them
   and everything in it; an editor also uploads (in one request, or resumable), makes folders, and renames, moves and
-  deletes what is inside it, as a member editor does, but never the item given to them itself (it is in a folder they
+  deletes what is inside it, as a member editor does (and, where Superit Office takes guests, makes and changes documents in
+  it: see [Office documents](office.md#guests-and-visitors)), but never the item given to them itself (it is in a folder they
   cannot open), never out of it, never into another place. A guest never shares (no route, and no action), never makes
   or sees a link, never sees who has access, any trash, a place's top folder, the member list, a search, or anyone's
   address but their own; their "Shared with me" names who shared each item by display name (or the project's), as a
@@ -381,6 +384,9 @@ POST   /s/guest/api/sign-in             {"address", "code"}   the link's code: 2
 POST   /s/guest/api/sign-out                          204
 GET    /s/guest/api/me                                {"address", "project"}; 401 {"signIn": true} when not signed in
 GET    /s/guest/api/editors                           {"editors": [{"name", "extensions"}]}: those open to guests
+GET    /s/guest/edit?place=…&item=…                   a file in Superit Office, where it takes guests
+GET    /s/guest/templates/{name}                      the blank document, spreadsheet or presentation of New, likewise
+POST   /s/guest/api/places/{place}/items/{item}/office   opens it: the editor's address and a token
 GET    /s/guest/api/shared-with-me                    {"items": [{…, "can", "place", "role", "sharedBy", "until"}]}
 GET    /s/guest/api/places/{place}/items/{item}       {"item", "path", "role"}: a file or folder given to them, or inside
 GET    /s/guest/api/places/{place}/items/{item}/items[?wait]     a folder's list, as a member's, without seenBy or addedBy

@@ -243,8 +243,11 @@ var (
 
 // Why the editor does not open a file for a guest or a visitor (officepages.go, officeproxy.go).
 var (
-	tooLargeHere = text.M("This file is too large to open in the browser here. Download it instead.",
-		"Ez a fájl túl nagy ahhoz, hogy itt a böngészőben megnyíljon. Inkább töltsd le.")
+	tooLargeTitle = text.M("This file is too large to open here", "Ez a fájl túl nagy, itt nem nyitható meg")
+	tooManyOpen   = text.M("Too many documents are open", "Túl sok dokumentum van nyitva")
+	didNotOpen    = text.M("This file did not open", "Ez a fájl nem nyílt meg")
+	tooLargeHere  = text.M("Files up to 20 MB open in the browser here. This one is larger: download it instead.",
+		"Itt legfeljebb 20 MB méretű fájl nyílik meg a böngészőben. Ez nagyobb, inkább töltsd le.")
 	guestHasTwo = text.M("You already have two documents open. Close one of them, and try again.",
 		"Már két dokumentumod van nyitva. Zárd be az egyiket, és próbáld újra.")
 	linkHasTwo = text.M("Two documents are open through this link already. Try again once one of them is closed, or download the file.",
@@ -298,7 +301,7 @@ var (
 
 // visitorWords are the words of a visitor's page in one language, made once for each (wordsOf).
 type visitorWords struct {
-	Folders, DownloadAll, Open, Download, Empty                        string
+	Folders, DownloadAll, Open, Download, TryAgain, Empty              string
 	SendIntro, DropOrChoose, ChooseFiles, FilesOnly, Send, NeedsScript string
 	// Other is the switch to the other language, in that language, and OtherCode that language's tag.
 	Other, OtherCode string
@@ -309,6 +312,7 @@ var visitorWordsOf = func() map[text.Lang]visitorWords {
 	downloadAll := text.M("Download all as zip", "Az összes letöltése ZIP-fájlként")
 	open := text.M("Open", "Megnyitás")
 	download := text.M("Download", "Letöltés")
+	tryAgain := text.M("Try again", "Próbáld újra")
 	empty := text.M("This folder is empty.", "Ez a mappa üres.")
 	intro := text.M("Send files to this folder. What is in it stays hidden: you cannot see its files, their names, or what anyone "+
 		"else sent. Nothing you send replaces anything in it.",
@@ -329,7 +333,7 @@ var visitorWordsOf = func() map[text.Lang]visitorWords {
 		if l == text.Hungarian {
 			otherCode = text.English.Code()
 		}
-		out[l] = visitorWords{Folders: folders.In(l), DownloadAll: downloadAll.In(l), Open: open.In(l), Download: download.In(l),
+		out[l] = visitorWords{Folders: folders.In(l), DownloadAll: downloadAll.In(l), Open: open.In(l), Download: download.In(l), TryAgain: tryAgain.In(l),
 			Empty: empty.In(l), SendIntro: intro.In(l), DropOrChoose: dropOrChoose.In(l), ChooseFiles: chooseFiles.In(l),
 			FilesOnly: filesOnly.In(l), Send: send.In(l), NeedsScript: needsScript.In(l), Other: other.In(l), OtherCode: otherCode}
 	}

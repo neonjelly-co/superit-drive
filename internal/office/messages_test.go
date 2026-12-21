@@ -65,6 +65,13 @@ func TestWhatOutsidersMaySendTheEditor(t *testing.T) {
 		"uno .uno:ExecuteSearch " + searches("1"):                                                                 all,
 		"uno .uno:ExecuteSearch " + searches("2"):                                                                 editors, // replace
 		"uno .uno:ExecuteSearch " + searches("3"):                                                                 editors, // replace all
+		`uno .uno:ExportDirectToPDF {"SynchronMode":{"type":"boolean","value":false}}`:                            all,
+		`uno .uno:ExportToEPUB {"SynchronMode":{"type":"boolean","value":false}}`:                                 editors,
+		`uno .uno:ExportDirectToPDF {"URL":{"type":"string","value":"file:///tmp/x.pdf"}}`:                        editors,
+		`uno .uno:ExportDirectToPDF`:                                                                              editors,
+		`uno .uno:ChangeTheme {"NewTheme":{"type":"string","value":"Dark"}}`:                                      all,
+		`uno .uno:InvertBackground {"NewTheme":{"type":"string","value":"Light"}}`:                                all,
+		`uno .uno:ChangeTheme {"NewTheme":{"type":"string","value":"Dark"}} `:                                     editors,
 		"uno .uno:ExecuteSearch":                                                                                  editors,
 		"uno .uno:ExecuteSearch " + searches("0") + searches("3"):                                                 editors,
 		"uno .uno:ExecuteSearch " + twoCommands:                                                                   editors,

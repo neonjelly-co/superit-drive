@@ -808,7 +808,13 @@ func TestHowManyOutsidersHaveFilesOpen(t *testing.T) {
 	}
 	g.connects(link)
 	g.connects(link)
-	says(g.tryOffice(visitor, g.minutes), "through this link already")
+	full := g.tryOffice(visitor, g.minutes)
+	says(full, "through this link already")
+	for _, offered := range []string{"/download\" download>Download</a>", "/edit\">Try again</a>"} {
+		if !strings.Contains(full.Body.String(), fmt.Sprintf(`href="%s%s/items/%d%s`, PublicPrefix, g.token, g.minutes.ID, offered)) {
+			t.Errorf("a visitor's page when it is full lacks %s: %s", offered, full.Body)
+		}
+	}
 	// Another link, for the fifth.
 	_, err := g.x.MakeLink(ctx, g.place.ID, g.minutes.ID, make([]byte, 32), "view", "u-reka", time.Now(), false)
 	g.must(err)
@@ -848,9 +854,15 @@ func TestALargeFileForOutsiders(t *testing.T) {
 	guest, link := g.opened(anna, it), g.opened(visitor, it)
 	size(20_000_001)
 	for _, who := range []asker{anna, visitor} {
-		if rec := g.tryOffice(who, it); rec.Code != 409 || !strings.Contains(rec.Body.String(), "Download it instead") {
+		if rec := g.tryOffice(who, it); rec.Code != 409 || !strings.Contains(rec.Body.String(), "download it instead") {
 			t.Errorf("a large file: %d %s", rec.Code, rec.Body)
 		}
+	}
+	// A visitor's page offers the download, and no trying again: it stays too large.
+	page := g.get(visitor, g.officePage(it)+"?lang=hu").Body.String()
+	at := fmt.Sprintf("%s%s/items/%d", PublicPrefix, g.token, it.ID)
+	if !strings.Contains(page, `href="`+at+`/download?lang=hu" download>Letöltés</a>`) || strings.Contains(page, at+"/edit") || !strings.Contains(page, "Offer.docx") {
+		t.Errorf("a visitor's page for a large file: %s", page)
 	}
 	for _, e := range []editorAt{guest, link} {
 		if got := g.do("POST", e.page(), e.form(), "Origin", driveOrigin); got.code != 409 {
