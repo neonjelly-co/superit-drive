@@ -90,9 +90,6 @@ func TestTheRealOfficeForOutsiders(t *testing.T) {
 			document, _ := d.Storage.Get(t, "My files/"+bence.Email+"/Clients/Offer.docx")
 			return textOf(t, document)
 		}
-		// The editor takes a viewer's renamefile for the start of a rename, and then lets nobody open the file again: the
-		// Drive leaves it out.
-		looking.Send(t, "renamefile filename=ByAVisitor")
 		looking.Send(t, "textinput id=0 text=ByAVisitor")
 		editing.Send(t, "textinput id=0 text=ByAGuest")
 		editing.Send(t, "save dontTerminateEdit=1 dontSaveIfUnmodified=0")
@@ -139,6 +136,19 @@ func TestTheRealOfficeForOutsiders(t *testing.T) {
 		}
 		editing.Send(t, "insertfile name="+url.QueryEscape(string(res.Body))+" type=graphic")
 		editing.Heard(t, "graphicselection: ")
+	})
+
+	// The editor takes the renamefile of someone who may not rename for the start of a rename that never ends, and from
+	// then on lets nobody open the file or rename it. The Drive leaves it out.
+	t.Run("a visitor cannot lock the file up", func(t *testing.T) {
+		looking, editing := openedIn(t, d, visitorOpens(t, d, page, offer.ID)), openedIn(t, d, g)
+		looking.Send(t, "renamefile filename=ByAVisitor")
+		time.Sleep(time.Second)
+		openedIn(t, d, visitorOpens(t, d, page, offer.ID))
+		editing.Send(t, "renamefile filename=ByAGuest")
+		if said := editing.Heard(t, "renamefile: "); !strings.Contains(said, "ByAGuest") {
+			t.Errorf("after the guest's rename: %s", said)
+		}
 	})
 
 	t.Run("closed", func(t *testing.T) {
