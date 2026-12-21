@@ -115,7 +115,9 @@ closed to outsiders are the assistant, links to other documents, slides taken ou
 another place and older versions. A visitor cannot answer the editor's dialogs, so what needs one (an EPUB, a PDF with choices, the
 word count on a phone) does nothing for them.
 
-**Limits.** At most 5 files are open in the editor for all outsiders together, 2 for each guest and 2 for each link.
+**Limits.** At most 20 files are open in the editor for all outsiders together, 5 for each guest and 15 for each link
+(the same file open twice counts twice). An open file costs the editor about 35 to 50 MB, and each further person on it 4
+to 6 MB, so twenty fit in what it is counted at.
 Members are not counted, and open files whatever the outsiders do. A file above 20 MB is not opened for an outsider.
 Whoever is over a limit is told so on the page, with the download. When others took the last place between the page and
 its connection (people who came through one link at the same moment), the editor is told that the session is over, and

@@ -29,13 +29,18 @@ const officeName = "office"
 // officeEditor is Superit Office in the list of editors (editors.go). Guests and visitors use it at an address of its own
 // (officeproxy.go), so it takes none of them without one: then the routes for them are not there, and a token of theirs is
 // refused (officeTakesOutsiders).
+// officeOutside are how many connections to the editor outsiders may have at once. A file open costs the editor about 35
+// to 50 MB, and each further person on it 4 to 6 (measured on a server of 4 GB, with documents of up to 20 pages): twenty
+// files, each open for one outsider, fit in what the editor is counted at, beside what members open.
+var officeOutside = sessions.Limits{Guest: 5, Link: 15, Outsiders: 20}
+
 func (s *Server) officeEditor() editor {
 	return editor{
 		name:       officeName,
 		page:       "edit",
 		extensions: s.officeExtensions,
 		outsiders:  s.office != nil && s.office.Outside != nil,
-		limits:     sessions.Limits{Guest: 2, Link: 2, Outsiders: 5},
+		limits:     officeOutside,
 		routes: append([]route{
 			// The editor page. The place and the file are query values (`?place=&item=`), not parts of the path: the
 			// interface's files are addressed relative to the page (`./assets/…`), and a path with more parts would send

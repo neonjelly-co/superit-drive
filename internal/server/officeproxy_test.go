@@ -816,10 +816,15 @@ func TestWhatGoesOverTheConnection(t *testing.T) {
 	g.hears("(gone)")
 }
 
-// Two for each guest and each link, five for all of them; a member's opening is not counted. What is refused says why.
+// So many for each guest, each link and all of them (officeOutside); a member's opening is not counted. What is refused
+// says why.
 func TestHowManyOutsidersHaveFilesOpen(t *testing.T) {
 	ctx := context.Background()
 	g := newGuestsOffice(t)
+	most := g.s.outsidersLimits(officeName)
+	if most != officeOutside || most.Guest+most.Link > most.Outsiders {
+		t.Fatalf("the limits are %+v", most)
+	}
 	says := func(rec *httptest.ResponseRecorder, want string) {
 		t.Helper()
 		if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), want) || rec.Header().Get("Retry-After") == "" {
@@ -827,8 +832,11 @@ func TestHowManyOutsidersHaveFilesOpen(t *testing.T) {
 		}
 	}
 	guest, link := g.opened(anna, g.offer), g.opened(visitor, g.offer)
-	open := []*socketAt{g.connects(guest), g.connects(guest)}
-	says(g.tryOffice(anna, g.minutes), "two documents open")
+	var open []*socketAt
+	for range most.Guest {
+		open = append(open, g.connects(guest))
+	}
+	says(g.tryOffice(anna, g.minutes), "documents open in as many windows as you may")
 	// The page was made while there was room: it is told that its session is over, loads again, and then says why.
 	told := func(who string, at editorAt) {
 		t.Helper()
@@ -844,7 +852,7 @@ func TestHowManyOutsidersHaveFilesOpen(t *testing.T) {
 			t.Errorf("%s hears %q, then %d %v", who, first, then, err)
 		}
 	}
-	told("a third connection of the guest", guest)
+	told("one connection of the guest too many", guest)
 	// One whose page is older had a connection, and lost it: it tries again by itself until there is room.
 	before := guest
 	before.token = g.signed(office.Claims{Kind: office.Guest, ID: g.guest.ID, Opening: office.NewOpening(), ItemID: g.offer.ID,
@@ -852,10 +860,11 @@ func TestHowManyOutsidersHaveFilesOpen(t *testing.T) {
 	if _, code, _ := g.dial(before.socket()); code != 503 {
 		t.Errorf("a connection that comes back when it is full: %d", code)
 	}
-	g.connects(link)
-	g.connects(link)
+	for range most.Link {
+		g.connects(link)
+	}
 	full := g.tryOffice(visitor, g.minutes)
-	says(full, "through this link already")
+	says(full, "documents open through this link now")
 	if p := full.Header().Values("Content-Security-Policy"); len(p) != 1 || p[0] != visitorPolicy {
 		t.Errorf("a visitor's page when it is full has the policy %q, under which its style must load", p)
 	}
@@ -864,7 +873,7 @@ func TestHowManyOutsidersHaveFilesOpen(t *testing.T) {
 			t.Errorf("a visitor's page when it is full lacks %s: %s", offered, full.Body)
 		}
 	}
-	// Another link, for the fifth.
+	// Another link, for the rest.
 	_, err := g.x.MakeLink(ctx, g.place.ID, g.minutes.ID, make([]byte, 32), "view", "u-reka", time.Now(), false)
 	g.must(err)
 	l, err := g.x.LinkOn(ctx, g.minutes.ID)
@@ -873,8 +882,10 @@ func TestHowManyOutsidersHaveFilesOpen(t *testing.T) {
 	g.must(err)
 	second := editorAt{base: OfficePrefix + "/" + ticket, src: wopiSrc(g.s.office.WOPI, g.place.ID, g.minutes.ID),
 		token: g.signed(office.Claims{Kind: office.Link, ID: l.ID, Opening: office.NewOpening(), ItemID: g.minutes.ID, Expires: time.Now().Add(office.TokenLifetime)})}
-	g.connects(second)
-	told("a sixth connection", second)
+	for range most.Outsiders - most.Guest - most.Link {
+		g.connects(second)
+	}
+	told("one connection of all outsiders too many", second)
 	g.answered("a member, with outsiders at their limit", wopiPut, g.offer, g.opensOffice(bence, g.offer).AccessToken, 200)
 	open[0].c.Close()
 	g.hears("(gone)")

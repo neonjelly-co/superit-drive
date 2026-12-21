@@ -248,10 +248,10 @@ var (
 	didNotOpen    = text.M("This file did not open", "Ez a fájl nem nyílt meg")
 	tooLargeHere  = text.M("Files up to 20 MB open in the browser here. This one is larger: download it instead.",
 		"Itt legfeljebb 20 MB méretű fájl nyílik meg a böngészőben. Ez nagyobb, inkább töltsd le.")
-	guestHasTwo = text.M("You already have two documents open. Close one of them, and try again.",
-		"Már két dokumentumod van nyitva. Zárd be az egyiket, és próbáld újra.")
-	linkHasTwo = text.M("Two documents are open through this link already. Try again once one of them is closed, or download the file.",
-		"Ezen a linken keresztül már két dokumentum van nyitva. Próbáld újra, ha valamelyiket bezárták, vagy töltsd le a fájlt.")
+	guestsDocuments = text.M("You have documents open in as many windows as you may. Close one of them, and try again.",
+		"Már annyi ablakban van nyitva dokumentumod, amennyiben lehet. Zárd be az egyiket, és próbáld újra.")
+	linksDocuments = text.M("As many people as may have documents open through this link now. Try again later, or download the file.",
+		"Ezen a linken keresztül most már a lehető legtöbben néznek dokumentumot. Próbáld újra később, vagy töltsd le a fájlt.")
 	outsidersFull = text.M("Too many guests and visitors have documents open right now. Try again later, or download the file.",
 		"Most túl sok vendégnek és látogatónak van nyitva dokumentuma. Próbáld újra később, vagy töltsd le a fájlt.")
 	guestsDrawings = text.M("You have drawings open in as many windows as you may. Close one of them, and try again.",

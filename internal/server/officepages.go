@@ -40,9 +40,9 @@ func (s *Server) officeHasRoom(w http.ResponseWriter, r *http.Request, c call) (
 	case err == nil:
 		return true
 	case errors.Is(err, sessions.ErrGuestFull):
-		why = guestHasTwo
+		why = guestsDocuments
 	case errors.Is(err, sessions.ErrLinkFull):
-		why = linkHasTwo
+		why = linksDocuments
 	default:
 		why = outsidersFull
 	}
