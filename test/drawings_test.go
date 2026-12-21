@@ -1,0 +1,344 @@
+package test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/neonjelly-co/superit-drive/test/harness"
+)
+
+// Drawings over HTTP and the storage: what a browser with one open sends and gets, and what the file holds then. How a
+// room puts changes together, and when it saves, is in internal/drawings.
+
+// pen is a browser with a drawing open.
+type pen struct {
+	t  *testing.T
+	ws *websocket.Conn
+	n  int
+	// opened is the drawing as it was sent first.
+	opened penMessage
+}
+
+type penMessage struct {
+	Type     string           `json:"type"`
+	May      string           `json:"may"`
+	Name     string           `json:"name"`
+	Why      string           `json:"why"`
+	State    string           `json:"state"`
+	N        int              `json:"n"`
+	Refused  []any            `json:"refused"`
+	Images   []string         `json:"images"`
+	Elements []map[string]any `json:"elements"`
+}
+
+func drawingPath(placeID, itemID int64) string {
+	return fmt.Sprintf("/api/places/%d/items/%d/drawing", placeID, itemID)
+}
+
+// draws opens a drawing.
+func draws(t *testing.T, c *harness.Client, placeID, itemID int64) *pen {
+	t.Helper()
+	ws, status := c.WebSocket(t, drawingPath(placeID, itemID))
+	if ws == nil {
+		t.Fatalf("the drawing was refused: %d", status)
+	}
+	p := &pen{t: t, ws: ws}
+	p.opened = p.next("open", "closed")
+	return p
+}
+
+// next is the next message of a type. The connection must bring it within 20 seconds: a save is made after ten.
+func (p *pen) next(types ...string) penMessage {
+	p.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	for {
+		kind, b, err := p.ws.Read(ctx)
+		if err != nil {
+			p.t.Fatalf("no message %v came: %v", types, err)
+		}
+		m := penMessage{Type: "image bytes"}
+		if kind == websocket.MessageText {
+			m = penMessage{}
+			if err := json.Unmarshal(b, &m); err != nil {
+				p.t.Fatalf("%v: %s", err, b)
+			}
+		}
+		if slices.Contains(types, m.Type) {
+			return m
+		}
+	}
+}
+
+func (p *pen) send(binary bool, message string) {
+	p.t.Helper()
+	kind := websocket.MessageText
+	if binary {
+		kind = websocket.MessageBinary
+	}
+	if err := p.ws.Write(context.Background(), kind, []byte(message)); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+// draw puts a shape in the drawing and waits until the Drive has it.
+func (p *pen) draw(id string, more string) {
+	p.t.Helper()
+	p.n++
+	p.send(false, fmt.Sprintf(`{"type":"change","n":%d,"elements":[%s]}`, p.n, shape(id, more)))
+	if m := p.next("taken"); m.N != p.n || len(m.Refused) != 0 {
+		p.t.Fatalf("%s was taken as %+v", id, m)
+	}
+}
+
+func shape(id, more string) string {
+	return fmt.Sprintf(`{"id":%q,"type":"rectangle","x":1,"y":2,"width":30,"height":40,"index":"a%d","version":1,"versionNonce":1%s}`,
+		id, len(id)%10, more)
+}
+
+func (p *pen) leave() { _ = p.ws.Close(websocket.StatusGoingAway, "") }
+
+const emptyDrawing = `{"type":"excalidraw","version":2,"source":"","elements":[],"appState":{},"files":{}}`
+
+// shapesIn are the ids of the shapes in a drawing on the storage, and of its images.
+func shapesIn(t *testing.T, d *harness.Drive, path string) (ids, images []string) {
+	t.Helper()
+	content, there := d.Storage.Get(t, path)
+	if !there {
+		return nil, nil
+	}
+	var f struct {
+		Type     string                  `json:"type"`
+		Elements []struct{ ID string }   `json:"elements"`
+		Files    map[string]*imageInFile `json:"files"`
+	}
+	if err := json.Unmarshal([]byte(content), &f); err != nil || f.Type != "excalidraw" {
+		t.Fatalf("%s is no drawing (%v): %.200s", path, err, content)
+	}
+	for _, e := range f.Elements {
+		ids = append(ids, e.ID)
+	}
+	for id := range f.Files {
+		images = append(images, id)
+	}
+	return ids, images
+}
+
+type imageInFile struct{ DataURL string }
+
+func holds(t *testing.T, d *harness.Drive, path string, want ...string) {
+	t.Helper()
+	harness.EventuallyWithin(t, 15*time.Second, fmt.Sprintf("%s holds %v", path, want), func() bool {
+		ids, _ := shapesIn(t, d, path)
+		return slices.Equal(ids, want)
+	})
+}
+
+func TestADrawingIsDrawnSavedAndOpenedAgain(t *testing.T) {
+	t.Parallel()
+	d := harness.Start(t, reka)
+	c := d.As(reka)
+	placeID, _ := myFiles(t, d, reka)
+	folder := madeFolder(t, c, placeID, 0, "Plans")
+	plan := uploadedInto(t, c, placeID, 0, "Plan.excalidraw", []byte(emptyDrawing))
+
+	// Superit Office is not there, and drawings are.
+	if res := c.Get(t, "/api/editors"); !strings.Contains(string(res.Body), `{"name":"drawings","extensions":["excalidraw"]}`) {
+		t.Fatalf("the editors: %s", res.Body)
+	}
+	page := c.Get(t, fmt.Sprintf("/drawing?place=%d&item=%d", placeID, plan.ID))
+	if policy := page.Header.Get("Content-Security-Policy"); !strings.HasPrefix(policy, "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; ") ||
+		!strings.Contains(policy, "connect-src 'self' ws://drive.test;") {
+		t.Fatalf("the page's policy: %q", policy)
+	}
+	if res := c.Get(t, drawingPath(placeID, plan.ID)); res.Status != http.StatusOK || !strings.Contains(string(res.Body), `"canWrite":true`) {
+		t.Fatalf("asked before opening: %d %s", res.Status, res.Body)
+	}
+
+	p := draws(t, c, placeID, plan.ID)
+	if p.opened.May != "change" || p.opened.Name != "Plan.excalidraw" || len(p.opened.Elements) != 0 {
+		t.Fatalf("opened as %+v", p.opened)
+	}
+	picture := `{"id":"f1","mimeType":"image/png","dataURL":"data:image/png;base64,` + strings.Repeat("iVBOR", 200_000) + `","created":1}`
+	p.send(true, picture)
+	if m := p.next("image"); m.Why != "" {
+		t.Fatalf("the image was not taken: %q", m.Why)
+	}
+	p.draw("one", `,"fileId":"f1"`)
+	// Saved ten seconds after the last change, while it is open.
+	for p.next("save").State != "saved" {
+	}
+	holds(t, d, rekasTop+"/Plan.excalidraw", "one")
+
+	// Renamed and moved while it is open: the next save goes to where it is now, and nowhere else.
+	ok(t, "renaming", rename(t, c, placeID, plan.ID, "Plan 2.excalidraw"))
+	ok(t, "moving", move(t, c, placeID, plan.ID, folder.ID))
+	p.draw("second", "")
+	p.leave()
+	holds(t, d, rekasTop+"/Plans/Plan 2.excalidraw", "one", "second")
+	if _, there := d.Storage.Get(t, rekasTop+"/Plan.excalidraw"); there {
+		t.Fatal("it was saved under its old name too")
+	}
+
+	p = draws(t, c, placeID, plan.ID)
+	if len(p.opened.Elements) != 2 || !slices.Equal(p.opened.Images, []string{"f1"}) || p.opened.Name != "Plan 2.excalidraw" {
+		t.Fatalf("opened again as %+v", p.opened)
+	}
+	p.send(false, `{"type":"want","images":["f1"]}`)
+	p.next("image bytes")
+
+	// The Drive stopping saves what is open, and whoever has it is told.
+	p.draw("other", "")
+	d.Stop(t)
+	if m := p.next("closed"); m.Why != "restarting" {
+		t.Fatalf("told %+v", m)
+	}
+	holds(t, d, rekasTop+"/Plans/Plan 2.excalidraw", "one", "other", "second")
+	if strings.Contains(d.Logs(), "level=ERROR") {
+		t.Fatalf("something went wrong:\n%s", d.Logs())
+	}
+	d.Restart(t, nil)
+	if got := draws(t, d.As(reka), placeID, plan.ID); len(got.opened.Elements) != 3 {
+		t.Fatalf("after a restart it has %d shapes", len(got.opened.Elements))
+	}
+}
+
+func TestWhoMayDoWhatWithADrawing(t *testing.T) {
+	t.Parallel()
+	d := harness.Start(t, reka, bence)
+	c := d.As(reka)
+	placeID, _ := myFiles(t, d, reka)
+	plan := uploadedInto(t, c, placeID, 0, "Plan.excalidraw", []byte(emptyDrawing))
+	path := drawingPath(placeID, plan.ID)
+
+	// Not without access, not from another site's page, and not without signing in.
+	if _, status := d.As(bence).WebSocket(t, path); status != http.StatusNotFound {
+		t.Fatalf("without access: %d", status)
+	}
+	for _, origin := range []string{"https://evil.example", ""} {
+		if _, status := c.From(origin).WebSocket(t, path); status != http.StatusForbidden {
+			t.Fatalf("from a page at %q: %d", origin, status)
+		}
+	}
+	if _, status := d.WithHeaders(http.Header{"Origin": {d.Address}}).WebSocket(t, path); status == http.StatusSwitchingProtocols {
+		t.Fatal("without signing in")
+	}
+
+	// A viewer watches, and nothing they send counts.
+	ok(t, "sharing", share(t, c, placeID, plan.ID, bence, "viewer"))
+	if res := d.As(bence).Get(t, path); !strings.Contains(string(res.Body), `"canWrite":false`) {
+		t.Fatalf("a viewer asks: %s", res.Body)
+	}
+	viewer, editor := draws(t, d.As(bence), placeID, plan.ID), draws(t, c, placeID, plan.ID)
+	if viewer.opened.May != "view" {
+		t.Fatalf("opened as %+v", viewer.opened)
+	}
+	viewer.draw("planted", "")
+	editor.draw("mine", "")
+	if m := viewer.next("change"); len(m.Elements) != 1 || m.Elements[0]["id"] != "mine" {
+		t.Fatalf("a viewer sees %+v", m)
+	}
+
+	// Access taken away ends it at once.
+	ok(t, "taking the access away", unshare(t, c, placeID, plan.ID, bence))
+	if m := viewer.next("closed"); m.Why != "no-access" {
+		t.Fatalf("told %+v", m)
+	}
+
+	// An editor made a viewer goes on watching, and what they drew before that is saved.
+	ok(t, "sharing again", share(t, c, placeID, plan.ID, bence, "editor"))
+	was := draws(t, d.As(bence), placeID, plan.ID)
+	was.draw("bences", "")
+	ok(t, "making them a viewer", share(t, c, placeID, plan.ID, bence, "viewer"))
+	if m := was.next("may"); m.May != "view" {
+		t.Fatalf("told %+v", m)
+	}
+	was.draw("too late", "")
+	editor.leave()
+	was.leave()
+	holds(t, d, rekasTop+"/Plan.excalidraw", "mine", "bences")
+}
+
+func TestADrawingChangedElsewhereIsNotOverwritten(t *testing.T) {
+	t.Parallel()
+	d := harness.Start(t, reka)
+	c := d.As(reka)
+	placeID, _ := myFiles(t, d, reka)
+	plan := uploadedInto(t, c, placeID, 0, "Plan.excalidraw", []byte(emptyDrawing))
+	p := draws(t, c, placeID, plan.ID)
+	time.Sleep(1100 * time.Millisecond) // the storage's times are whole seconds
+	theirs := strings.Replace(emptyDrawing, "[]", "["+shape("theirs", "")+"]", 1)
+	d.Storage.Replace(t, rekasTop+"/Plan.excalidraw", []byte(theirs))
+	p.draw("mine", "")
+	if m := p.next("closed"); m.Why != "replaced" {
+		t.Fatalf("told %+v", m)
+	}
+	holds(t, d, rekasTop+"/Plan.excalidraw", "theirs")
+
+	// In the trash it is closed too, and nothing is left where it was.
+	p = draws(t, c, placeID, plan.ID)
+	p.draw("mine", "")
+	ok(t, "deleting", c.Do(t, http.MethodDelete, fmt.Sprintf("/api/places/%d/items/%d", placeID, plan.ID), nil))
+	if m := p.next("closed"); m.Why != "no-access" && m.Why != "gone" {
+		t.Fatalf("told %+v", m)
+	}
+	if _, there := d.Storage.Get(t, rekasTop+"/Plan.excalidraw"); there {
+		t.Fatal("it is back")
+	}
+}
+
+func TestADamagedOrLargeDrawingIsRefusedAndTheDriveGoesOn(t *testing.T) {
+	t.Parallel()
+	d := harness.Start(t, reka)
+	c := d.As(reka)
+	placeID, _ := myFiles(t, d, reka)
+	large := `{"type":"excalidraw","elements":[],"files":{"a":{"id":"a","dataURL":"` + strings.Repeat("A", 65<<20) + `"}}}`
+	for name, f := range map[string]struct{ content, why string }{
+		"Half.excalidraw":  {emptyDrawing[:40], "damaged"},
+		"Photo.excalidraw": {"\x89PNG\r\n", "damaged"},
+		"Deep.excalidraw":  {`{"type":"excalidraw","elements":` + strings.Repeat("[", 1_000_000), "damaged"},
+		"Large.excalidraw": {large, "too-large"},
+	} {
+		it := uploadedInto(t, c, placeID, 0, name, []byte(f.content))
+		if p := draws(t, c, placeID, it.ID); p.opened.Type != "closed" || p.opened.Why != f.why {
+			t.Errorf("%s: told %+v", name, p.opened)
+		}
+	}
+	doc := uploadedInto(t, c, placeID, 0, "Plan.txt", []byte(emptyDrawing))
+	if res := c.Get(t, drawingPath(placeID, doc.ID)); res.Status != http.StatusConflict {
+		t.Errorf("another kind of file: %d %s", res.Status, res.Body)
+	}
+	good := uploadedInto(t, c, placeID, 0, "Good.excalidraw", []byte(emptyDrawing))
+	p := draws(t, c, placeID, good.ID)
+	p.send(false, `{"type":"change","elements":[{]}`)
+	if m := p.next("closed"); m.Why != "bad-message" {
+		t.Errorf("told %+v", m)
+	}
+	p = draws(t, c, placeID, good.ID)
+	p.draw("fine", "")
+}
+
+func TestDrawingsSwitchedOff(t *testing.T) {
+	t.Parallel()
+	d := harness.StartWith(t, harness.Options{Members: []harness.Member{reka}, Env: map[string]string{"DRIVE_DRAWINGS": "off"}})
+	c := d.As(reka)
+	placeID, _ := myFiles(t, d, reka)
+	plan := uploadedInto(t, c, placeID, 0, "Plan.excalidraw", []byte(emptyDrawing))
+	if res := c.Get(t, "/api/editors"); strings.Contains(string(res.Body), "drawings") {
+		t.Fatalf("the editors: %s", res.Body)
+	}
+	if _, status := c.WebSocket(t, drawingPath(placeID, plan.ID)); status != http.StatusNotFound {
+		t.Fatalf("a drawing: %d", status)
+	}
+	if res := c.Get(t, downloadPath(placeID, plan.ID)); string(res.Body) != emptyDrawing {
+		t.Fatalf("a download: %d %s", res.Status, res.Body)
+	}
+}

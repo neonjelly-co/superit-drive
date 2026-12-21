@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"github.com/neonjelly-co/superit-drive/internal/access"
+	"github.com/neonjelly-co/superit-drive/internal/drawings"
 	"github.com/neonjelly-co/superit-drive/internal/drive"
 	"github.com/neonjelly-co/superit-drive/internal/index"
 	"github.com/neonjelly-co/superit-drive/internal/mail"
@@ -66,8 +67,9 @@ type Config struct {
 	Office *OfficeConfig
 	// OutsideEditors says whether guests and visitors may use the editors that take them (DRIVE_OUTSIDE_EDITORS).
 	OutsideEditors bool
-	// Drawings says whether the Drive offers Drawings (DRIVE_DRAWINGS). Nothing reads it yet.
-	Drawings bool
+	// Drawings are the rooms of open drawings, or nil when the Drive offers none (DRIVE_DRAWINGS). Whoever made them
+	// closes them.
+	Drawings *drawings.Rooms
 }
 
 // OfficeConfig is an online editor the Drive hands files to.
@@ -120,6 +122,8 @@ type Server struct {
 	editors        []editor
 	outsideEditors bool
 	sessions       *sessions.Register
+	// drawings are the rooms of open drawings (drawings.go), nil without any.
+	drawings *drawings.Rooms
 	// The log's lines that anyone can cause, each written at most once in seldom.Each: a change refused for its Origin
 	// (logRefusedChange); and, of the asks for a sign-in link, that some were dropped (askForCode), that one came too
 	// soon after a link was sent to its guest, and that too many links were sent to everyone (sendCode).
@@ -150,8 +154,9 @@ func New(c Config) *Server {
 		sharedMails:     newMailCount(sharedMailsPerHour, time.Hour),
 		office:          c.Office,
 		officeKey:       office.Key(c.HeaderSecret),
-		outsideEditors:  c.OutsideEditors}
-	s.editors = []editor{s.officeEditor()}
+		outsideEditors:  c.OutsideEditors,
+		drawings:        c.Drawings}
+	s.editors = []editor{s.officeEditor(), s.drawingsEditor()}
 	s.sessions = sessions.New(s.outsidersLimits, func() time.Time { return s.drive.Now() }, c.Log)
 	if c.Address != nil {
 		s.origin = originOf(c.Address)

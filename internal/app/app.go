@@ -8,12 +8,14 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"path/filepath"
 	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/neonjelly-co/superit-drive/internal/clock"
+	"github.com/neonjelly-co/superit-drive/internal/drawings"
 	"github.com/neonjelly-co/superit-drive/internal/drive"
 	"github.com/neonjelly-co/superit-drive/internal/index"
 	"github.com/neonjelly-co/superit-drive/internal/mail"
@@ -115,6 +117,14 @@ func Run(ctx context.Context, getenv func(string) string, version string, log *s
 	if s.Office != nil {
 		officeConfig = &server.OfficeConfig{Public: s.Office.URL, WOPI: s.Office.WOPIAddress, Discovery: discovery}
 	}
+	// The rooms of open drawings. Everything in them is saved as the Drive stops, at the same time as the last requests
+	// end (below), and before the index closes. What is not saved within savingMost is only in the browsers then.
+	var rooms *drawings.Rooms
+	if s.Drawings {
+		if rooms, err = drawings.New(filepath.Join(s.DataDir, "drawings"), drawings.DefaultLimits, drawings.DefaultTiming, log); err != nil {
+			return err
+		}
+	}
 	srv := server.New(server.Config{
 		ProjectName:  s.ProjectName,
 		Address:      s.Address,
@@ -128,7 +138,7 @@ func Run(ctx context.Context, getenv func(string) string, version string, log *s
 		Office:       officeConfig,
 
 		OutsideEditors: s.OutsideEditors,
-		Drawings:       s.Drawings,
+		Drawings:       rooms,
 	})
 
 	// Ends what people have open in an editor when they may no longer: soon after access or the member list changes, and
@@ -252,6 +262,16 @@ func Run(ctx context.Context, getenv func(string) string, version string, log *s
 		IdleTimeout:       2 * time.Minute,
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 	}
+	roomsDone := make(chan struct{})
+	go func() {
+		defer close(roomsDone)
+		<-ctx.Done()
+		if rooms != nil {
+			saving, cancel := context.WithTimeout(context.Background(), savingMost)
+			defer cancel()
+			rooms.Close(saving)
+		}
+	}()
 	shutdownDone := make(chan struct{})
 	go func() {
 		defer close(shutdownDone)
@@ -295,6 +315,7 @@ func Run(ctx context.Context, getenv func(string) string, version string, log *s
 		return err
 	}
 	<-shutdownDone // the requests under way have ended, or had ten seconds to
+	<-roomsDone    // the open drawings are saved, or had savingMost to
 	log.Info("stopped")
 	return nil
 }
@@ -311,3 +332,7 @@ func nearby(host string) bool {
 
 // cutAfter is how long after the Drive is told to stop the requests still under way are cut.
 const cutAfter = 3 * time.Second
+
+// savingMost is how long after the Drive is told to stop open drawings are still saved. Whatever stops the Drive waits
+// ten seconds (Docker does), and what is written last comes after this.
+const savingMost = 7 * time.Second

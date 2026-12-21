@@ -724,6 +724,7 @@ func TestSomeoneGivenPartOfAPlaceCannotTellWhatTheyWereNotGivenFromNothing(t *te
 			"GET /api/places/{place}/items/{item}/download":                 {"GET", downloadPath(x.place, item), ""},
 			"GET /api/places/{place}/items/{item}/open":                     {"GET", openPath(x.place, item), ""},
 			"POST /api/places/{place}/items/{item}/office":                  {"POST", at("/api/places/%d/items/%d/office", x.place, item), ""},
+			"GET /api/places/{place}/items/{item}/drawing":                  {"GET", at("/api/places/%d/items/%d/drawing", x.place, item), ""},
 			"POST /api/places/{place}/items/{item}/rename":                  {"POST", at("/api/places/%d/items/%d/rename", x.place, item), `{"name":"Renamed"}`},
 			"POST /api/places/{place}/items/{item}/move":                    {"POST", at("/api/places/%d/items/%d/move", x.place, item), fmt.Sprintf(`{"to":%d}`, x.bakery.ID)},
 			"GET /api/places/{place}/items/{item}/move":                     {"GET", at("/api/places/%d/items/%d/move?to=%d", x.place, item, x.bakery.ID), ""},

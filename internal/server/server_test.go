@@ -112,6 +112,7 @@ var placeRoutesTriedByAnOutsider = []string{
 	"POST /api/places/{place}/uploads/{upload}/finish",
 	"DELETE /api/places/{place}/uploads/{upload}",
 	"POST /api/places/{place}/items/{item}/office",
+	"GET /api/places/{place}/items/{item}/drawing",
 }
 
 func TestEveryRouteWithAPlaceIsTriedByAnOutsider(t *testing.T) {
@@ -166,6 +167,7 @@ var itemRoutesTriedWithPartOfAPlace = []string{
 	"POST /api/places/{place}/uploads/{upload}/finish",
 	"DELETE /api/places/{place}/uploads/{upload}",
 	"POST /api/places/{place}/items/{item}/office",
+	"GET /api/places/{place}/items/{item}/drawing",
 }
 
 func TestEveryRouteWithAnItemIsTriedWithPartOfAPlace(t *testing.T) {
