@@ -19,10 +19,6 @@ func TestTokens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Made before there were tokens for anyone but members: one that is in use across an upgrade goes on working.
-	if token != "dS1yZWthfDN8OXwxNzk2NzY3MjAw.wx50xlN-UTm1_0joxB82qJGr6JLaCDwyXaPg1ljwYps" {
-		t.Fatalf("a member's token is %s", token)
-	}
 	got, err := Check(key, token, now)
 	if err != nil || got != (Claims{Kind: Member, UserID: "u-reka", PlaceID: 3, ItemID: 9, Expires: exp}) {
 		t.Fatalf("got %+v, %v", got, err)
@@ -49,7 +45,7 @@ func TestOutsidersTokens(t *testing.T) {
 		{Kind: Link, ID: 7, PlaceID: 3, ItemID: 9, Expires: exp},
 		// Members whose user ids look like an outsider's token.
 		{Kind: Member, UserID: "guest", PlaceID: 7, ItemID: 9, Expires: exp},
-		{Kind: Member, UserID: "7", PlaceID: 3, ItemID: 9, Expires: exp},
+		{Kind: Member, UserID: "7", Lang: text.Hungarian, PlaceID: 3, ItemID: 9, Expires: exp},
 	} {
 		token, err := Issue(key, c)
 		if err != nil || seen[token] {
@@ -70,6 +66,16 @@ func TestOutsidersTokens(t *testing.T) {
 		if _, err := Check(key, token+"\n", now); err == nil {
 			t.Errorf("%+v was accepted with a line end after it", c)
 		}
+	}
+}
+
+// Whoever has a file open while the Drive is updated goes on with the token they have, which does not say a language.
+func TestAMembersTokenFromBefore(t *testing.T) {
+	key := Key("header-secret-header-secret-000000")
+	exp := time.Date(2026, 12, 8, 22, 0, 0, 0, time.UTC)
+	c, err := Check(key, "dS1yZWthfDN8OXwxNzk2NzY3MjAw.wx50xlN-UTm1_0joxB82qJGr6JLaCDwyXaPg1ljwYps", exp.Add(-time.Hour))
+	if want := (Claims{Kind: Member, UserID: "u-reka", PlaceID: 3, ItemID: 9, Expires: exp}); err != nil || c != want {
+		t.Fatalf("it was read as %+v, %v", c, err)
 	}
 }
 
@@ -96,7 +102,7 @@ func TestTokensThatAreNotIssuedOrRead(t *testing.T) {
 		}
 	}
 	// Signed with the right key all the same.
-	for _, payload := range []string{"", "|3|9|1796767200", "7|3|9|1796767200|en", "visitor|7|3|9|1796767200|en", "guest|0|3|9|1796767200|en",
+	for _, payload := range []string{"", "|3|9|1796767200", "|3|9|1796767200|en", "7|3|9|1796767200|", "7|3|9|1796767200|de", "7|3|9|1796767200|en|", "visitor|7|3|9|1796767200|en", "guest|0|3|9|1796767200|en",
 		"guest|x|3|9|1796767200|en", "guest|7|3|9|1796767200|", "link|7|3|9|1796767200|de", "link|7|0|9|1796767200|en", "link|7|3|9|x|en",
 		"member|7|3|9|1796767200|en", "link|7|3|9|1796767200|en|more"} {
 		body := base64.RawURLEncoding.EncodeToString([]byte(payload))

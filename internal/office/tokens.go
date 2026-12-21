@@ -33,8 +33,7 @@ type Claims struct {
 	// UserID is a member's, and ID a guest's or a public link's in the index.
 	UserID string
 	ID     int64
-	// Lang is, for a guest or a visitor, the language they opened the file in: the editor's calls do not say it. A
-	// member's token has none.
+	// Lang is the language they opened the file in: the editor's calls do not say it.
 	Lang    text.Lang
 	PlaceID int64
 	ItemID  int64
@@ -46,17 +45,21 @@ var ErrToken = errors.New("the office token is not valid")
 
 // Key is the key tokens are signed with, made from the header secret the way the guests' codes are: the index never
 // holds it, and a new secret ends every token at once.
-func Key(headerSecret string) []byte {
+func Key(headerSecret string) []byte { return keyFor(headerSecret, "superit-drive: office tokens") }
+
+// keyFor is a key for one use, named by label, made from the header secret.
+func keyFor(headerSecret, label string) []byte {
 	h := hmac.New(sha256.New, []byte(headerSecret))
-	h.Write([]byte("superit-drive: office tokens"))
+	h.Write([]byte(label))
 	return h.Sum(nil)
 }
 
 // Issue signs a token that says c. A user id that holds "|" cannot be issued: the token would not be read back as the same
 // id.
 //
-// A member's token has four parts, and a guest's or a visitor's six, the first of them the kind. So no token is ever read
-// as one of another kind, whatever a member's user id is.
+// A member's token has five parts, and a guest's or a visitor's six, the first of them the kind. So no token is ever read
+// as one of another kind, whatever a member's user id is. (A member's from before a Drive's update has four, without the
+// language: whoever had a file open then goes on.)
 func Issue(key []byte, c Claims) (string, error) {
 	if c.PlaceID <= 0 || c.ItemID <= 0 || c.Expires.IsZero() {
 		return "", ErrToken
@@ -65,7 +68,7 @@ func Issue(key []byte, c Claims) (string, error) {
 	var payload string
 	switch {
 	case c.Kind == Member && c.UserID != "" && !strings.Contains(c.UserID, "|") && c.ID == 0:
-		payload = c.UserID + "|" + file
+		payload = c.UserID + "|" + file + "|" + c.Lang.Code()
 	case (c.Kind == Guest || c.Kind == Link) && c.ID > 0 && c.UserID == "":
 		payload = string(c.Kind) + "|" + strconv.FormatInt(c.ID, 10) + "|" + file + "|" + c.Lang.Code()
 	default:
@@ -94,11 +97,15 @@ func Check(key []byte, token string, now time.Time) (Claims, error) {
 	var c Claims
 	parts := strings.Split(string(raw), "|")
 	switch len(parts) {
-	case 4:
-		c.Kind, c.UserID, parts = Member, parts[0], parts[1:]
-		if c.UserID == "" {
+	case 4, 5:
+		c.Kind, c.UserID = Member, parts[0]
+		if len(parts) == 5 {
+			c.Lang, ok = text.Parse(parts[4])
+		}
+		if c.UserID == "" || !ok {
 			return Claims{}, ErrToken
 		}
+		parts = parts[1:4]
 	case 6:
 		c.Kind = Kind(parts[0])
 		c.ID, err = strconv.ParseInt(parts[1], 10, 64)
