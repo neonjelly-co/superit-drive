@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -14,19 +15,21 @@ import (
 	"github.com/neonjelly-co/superit-drive/internal/access"
 	"github.com/neonjelly-co/superit-drive/internal/drive"
 	"github.com/neonjelly-co/superit-drive/internal/index"
-	"github.com/neonjelly-co/superit-drive/internal/members"
 	"github.com/neonjelly-co/superit-drive/internal/office"
 	"github.com/neonjelly-co/superit-drive/internal/text"
-	"github.com/neonjelly-co/superit-drive/internal/transfers"
 )
 
 // officeMost is the most a save from the editor may be. A larger one is refused before any of it is read.
 const officeMost = 512 << 20
 
-// officeEditor is Superit Office in the list of editors (editors.go). It takes no outsiders yet.
+// officeName is Superit Office's name in the list of editors.
+const officeName = "office"
+
+// officeEditor is Superit Office in the list of editors (editors.go). It takes no outsiders yet: no route opens a file
+// for them, and a token of theirs is refused (officeTakesOutsiders).
 func (s *Server) officeEditor() editor {
 	return editor{
-		name:       "office",
+		name:       officeName,
 		page:       "edit",
 		extensions: s.officeExtensions,
 		routes: []route{
@@ -74,37 +77,78 @@ func (s *Server) officeExtensions() []string {
 }
 
 // openInOffice gives the editor page what it posts into the editor: the address, a token for this member and this
-// file, and whether they may change it. A folder, or a kind of file the editor does not open, is refused.
+// file, and whether they may change it.
 //
 //	POST /api/places/{place}/items/{item}/office
 //	200 {"editorUrl", "accessToken", "accessTokenTtl", "canWrite"}
 func (s *Server) openInOffice(w http.ResponseWriter, r *http.Request, c call) {
-	if c.item == nil || c.item.Folder || s.office == nil || s.office.Public == nil || s.office.WOPI == nil {
-		s.refuse(w, r, http.StatusNotFound, notHere)
-		return
-	}
-	ext := strings.TrimPrefix(strings.ToLower(pathExt(c.item.Name)), ".")
-	urlsrc, ok := "", false
-	if s.office.Discovery != nil {
-		urlsrc, ok = s.office.Discovery.Current().EditorURL(ext)
-	}
+	o, ok := s.officeOpen(w, r, c)
 	if !ok {
-		s.refuse(w, r, http.StatusConflict, noEditor)
-		return
-	}
-	expires := time.Now().Add(office.TokenLifetime)
-	token, err := office.Issue(s.officeKey, c.member.UserID, c.place.ID, c.item.ID, expires)
-	if err != nil {
-		s.fail(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"editorUrl":      editorURL(urlsrc, wopiSrc(s.office.WOPI, c.place.ID, c.item.ID), text.Of(r).Code()),
-		"accessToken":    token,
-		"accessTokenTtl": expires.UnixMilli(),
-		"canWrite":       access.Decide(c.person, access.Edit, c.access),
+		"editorUrl":      editorURL(o.editor, o.src, text.Of(r).Code()),
+		"accessToken":    o.token,
+		"accessTokenTtl": o.expires.UnixMilli(),
+		"canWrite":       o.canWrite,
 		"name":           c.item.Name,
 	})
+}
+
+// An officeOpening is a file opened in the editor by whoever asked, a member, a guest or a visitor: what the page that
+// holds the editor needs.
+type officeOpening struct {
+	// editor is the editor's page for this kind of file, as its discovery document says: at the address members reach it
+	// at, which outsiders do not.
+	editor string
+	// src is the address the editor calls back for the file (WOPISrc). It is the same whoever opens the file: that is
+	// what joins them in one session.
+	src string
+	// token is for this person and this file, until expires.
+	token   string
+	expires time.Time
+	// canWrite is whether they may change the file now. It is for the page to say so: every call decides again.
+	canWrite bool
+}
+
+// officeOpen opens the file of the call c, which guard let in to open it (access.Download for a member,
+// access.OpenAsGuest or access.OpenThroughLink), and makes its token. A folder, or a kind of file the editor does not
+// open, is refused; ok is false when the person was already answered.
+//
+// It counts as one use of the link, or of the guest's invitations. This is the one place that does: a token is made once
+// for each page that opens the file, and the editor makes every later connection and call with that token, so connecting
+// again counts nothing. Refuse whoever is one too many before calling it.
+func (s *Server) officeOpen(w http.ResponseWriter, r *http.Request, c call) (o officeOpening, ok bool) {
+	if c.item == nil || c.item.Folder || s.office == nil || s.office.Public == nil || s.office.WOPI == nil {
+		s.refuse(w, r, http.StatusNotFound, notHere)
+		return officeOpening{}, false
+	}
+	ext := strings.TrimPrefix(strings.ToLower(pathExt(c.item.Name)), ".")
+	if s.office.Discovery != nil {
+		o.editor, ok = s.office.Discovery.Current().EditorURL(ext)
+	}
+	if !ok {
+		s.refuse(w, r, http.StatusConflict, noEditor)
+		return officeOpening{}, false
+	}
+	o.expires = time.Now().Add(office.TokenLifetime)
+	claims := office.Claims{PlaceID: c.place.ID, ItemID: c.item.ID, Expires: o.expires}
+	switch {
+	case c.link != nil:
+		claims.Kind, claims.ID, claims.Lang = office.Link, c.link.ID, text.Of(r)
+	case c.guest != nil:
+		claims.Kind, claims.ID, claims.Lang = office.Guest, c.guest.ID, text.Of(r)
+	default:
+		claims.Kind, claims.UserID = office.Member, c.member.UserID
+	}
+	var err error
+	if o.token, err = office.Issue(s.officeKey, claims); err != nil {
+		s.fail(w, r, err)
+		return officeOpening{}, false
+	}
+	o.src, o.canWrite = wopiSrc(s.office.WOPI, c.place.ID, c.item.ID), mayChange(c.person, c.access)
+	s.used(r, c)
+	return o, true
 }
 
 // pathExt is the part of a name after its last dot, or "" when it has none. A name that starts with its only dot has
@@ -139,49 +183,135 @@ func wopiSrc(base *url.URL, place, item int64) string {
 	return u.String()
 }
 
-// A wopiOpened file is one the editor asked for, after the token, the member and the access were checked again.
+// A wopiAsk is what a call of the editor asks to do, as each kind of person's own action. A visitor has none that
+// changes a file, so none is written here, and access refuses an action that is not one.
+type wopiAsk struct{ member, guest, link access.Action }
+
+var (
+	wopiRead     = wopiAsk{member: access.Download, guest: access.OpenAsGuest, link: access.OpenThroughLink}
+	wopiSave     = wopiAsk{member: access.Edit, guest: access.EditAsGuest}
+	wopiRenaming = wopiAsk{member: access.Rename, guest: access.RenameAsGuest}
+)
+
+// of is the action for whoever makes the call c.
+func (a wopiAsk) of(c call) access.Action {
+	switch {
+	case c.link != nil:
+		return a.link
+	case c.guest != nil:
+		return a.guest
+	}
+	return a.member
+}
+
+// A wopiOpened file is one the editor asked for, after the token, the person and the access were checked again.
 type wopiOpened struct {
-	member members.Member
-	person access.Person
-	place  index.Place
-	item   index.Item
-	access *access.Place
+	call
+	// lang is the language to answer the person in.
+	lang text.Lang
+	// again decides once more, on everything read again: for a call that waited, or took a while, since.
+	again func(context.Context) (call, error)
 }
 
 // wopiOpen checks the token and the access, and answers the editor when either fails. ok is false when it did.
-func (s *Server) wopiOpen(w http.ResponseWriter, r *http.Request, action access.Action) (wopiOpened, bool) {
+func (s *Server) wopiOpen(w http.ResponseWriter, r *http.Request, ask wopiAsk) (wopiOpened, bool) {
 	claims, err := office.Check(s.officeKey, r.URL.Query().Get("access_token"), time.Now())
 	placeID, itemID, idOK := wopiFileID(r.PathValue("file"))
 	if err != nil || !idOK || claims.PlaceID != placeID || claims.ItemID != itemID {
 		w.WriteHeader(http.StatusUnauthorized)
 		return wopiOpened{}, false
 	}
-	member, ok := s.members.Current().Lookup(claims.UserID)
-	if !ok {
-		w.WriteHeader(http.StatusNotFound)
-		return wopiOpened{}, false
+	o := wopiOpened{lang: claims.Lang, again: func(ctx context.Context) (call, error) { return s.wopiDecide(ctx, claims, ask) }}
+	if claims.Kind == office.Member {
+		o.lang = text.Of(r)
 	}
-	p, err := s.drive.Place(r.Context(), placeID)
-	if err != nil {
+	if o.call, err = o.again(r.Context()); err != nil {
 		s.wopiFail(w, r, err)
 		return wopiOpened{}, false
 	}
-	it, err := s.drive.Item(r.Context(), p, itemID)
+	return o, true
+}
+
+// wopiDecide decides on what the editor asks for the person and the file of a token, with everything read now: the
+// member as the member list has them, the guest or the public link by their id, the file where it is, and what is given
+// on the way down to it. The token says who they are and nothing of what they may do.
+func (s *Server) wopiDecide(ctx context.Context, claims office.Claims, ask wopiAsk) (call, error) {
+	var c call
+	list := s.members.Current()
+	if claims.Kind != office.Member && !s.officeTakesOutsiders() {
+		return call{}, errNoLongerMay
+	}
+	switch claims.Kind {
+	case office.Member:
+		m, ok := list.Lookup(claims.UserID)
+		if !ok {
+			return call{}, errNoLongerMay
+		}
+		c.member, c.person = m, personOf(m)
+	case office.Guest:
+		g, err := s.drive.GuestByID(ctx, claims.ID)
+		if errors.Is(err, index.ErrNoGuest) {
+			return call{}, errNoLongerMay
+		}
+		if err != nil {
+			return call{}, err
+		}
+		if _, member := list.ByEmail(g.Address); member {
+			return call{}, errNoLongerMay // they joined the project, and open files as a member (guestSession)
+		}
+		c.guest, c.person = &g, access.Person{Guest: &access.Guest{ID: g.ID}}
+	case office.Link:
+		l, err := s.drive.LinkByID(ctx, claims.ID)
+		if errors.Is(err, index.ErrNoLink) {
+			return call{}, errNoLongerMay
+		}
+		if err != nil {
+			return call{}, err
+		}
+		c.link, c.person = &l, visitorOf(l, list)
+	default:
+		return call{}, errNoLongerMay
+	}
+	p, err := s.drive.Place(ctx, claims.PlaceID)
 	if err != nil {
-		s.wopiFail(w, r, err)
-		return wopiOpened{}, false
+		return call{}, err
 	}
-	where, err := s.accessAt(r.Context(), p, idsOf(pathTo(it)))
+	it, err := s.drive.Item(ctx, p, claims.ItemID)
 	if err != nil {
-		s.wopiFail(w, r, err)
-		return wopiOpened{}, false
+		return call{}, err
 	}
-	person := personOf(member)
-	if !access.Decide(person, action, where) {
-		w.WriteHeader(http.StatusNotFound)
-		return wopiOpened{}, false
+	if it.Folder {
+		return call{}, drive.ErrNotAFile
 	}
-	return wopiOpened{member: member, person: person, place: p, item: it, access: where}, true
+	c.place, c.item, c.action = &p, &it, ask.of(c)
+	if c.access, err = s.accessAt(ctx, p, idsOf(pathTo(it))); err != nil {
+		return call{}, err
+	}
+	if !access.Decide(c.person, c.action, c.access) {
+		return call{}, errNoLongerMay
+	}
+	return c, nil
+}
+
+// officeTakesOutsiders says whether guests and visitors may use Superit Office on this Drive. A token made while they
+// could does nothing once they cannot.
+func (s *Server) officeTakesOutsiders() bool {
+	return slices.ContainsFunc(s.editors, func(e editor) bool { return e.name == officeName && s.takesOutsiders(e) })
+}
+
+// editorName is who the call is for, as the editor shows them to everyone who has the file open, and the id that tells
+// them from one another there. An outsider's name says that they are one, in the language they opened the file in. Their
+// id holds a bar, which no member's does (office.Issue). Everyone who came with one link has the one name and id.
+func (o wopiOpened) editorName() (id, name string) {
+	switch {
+	case o.link != nil:
+		return "link|" + strconv.FormatInt(o.link.ID, 10), visitorInEditor.In(o.lang)
+	case o.guest != nil:
+		return "guest|" + strconv.FormatInt(o.guest.ID, 10), guestInEditor.In(o.lang, o.guest.Address)
+	case o.member.DisplayName != "":
+		return o.member.UserID, o.member.DisplayName
+	}
+	return o.member.UserID, o.member.Email
 }
 
 func wopiFileID(id string) (place, item int64, ok bool) {
@@ -195,9 +325,10 @@ func wopiFileID(id string) (place, item int64, ok bool) {
 	return place, item, err1 == nil && err2 == nil && place > 0 && item > 0
 }
 
-// wopiFail answers a WOPI call that failed. A missing file is 404, with no detail; anything else is 500, also with none.
+// wopiFail answers a WOPI call that failed. A file that is missing, or that the person may not do this with, is 404, with
+// no detail; anything else is 500, also with none.
 func (s *Server) wopiFail(w http.ResponseWriter, r *http.Request, err error) {
-	if errors.Is(err, index.ErrNoPlace) || errors.Is(err, index.ErrNoItem) || errors.Is(err, drive.ErrGone) || errors.Is(err, drive.ErrNotAFile) {
+	if errors.Is(err, errNoLongerMay) || errors.Is(err, index.ErrNoPlace) || errors.Is(err, index.ErrNoItem) || errors.Is(err, drive.ErrGone) || errors.Is(err, drive.ErrNotAFile) {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
@@ -209,28 +340,25 @@ func (s *Server) wopiFail(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 func (s *Server) wopiCheckFileInfo(w http.ResponseWriter, r *http.Request) {
-	opened, ok := s.wopiOpen(w, r, access.Download)
+	opened, ok := s.wopiOpen(w, r, wopiRead)
 	if !ok {
 		return
 	}
 	owner := "project"
-	if opened.place.Kind == index.MyFiles {
-		owner = opened.place.Owner
+	if opened.place.Kind == index.MyFiles && opened.link == nil && opened.guest == nil {
+		owner = opened.place.Owner // an outsider is never told a member's user id
 	}
-	name := opened.member.DisplayName
-	if name == "" {
-		name = opened.member.Email
-	}
+	id, name := opened.editorName()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"BaseFileName":            opened.item.Name,
 		"Size":                    opened.item.Size,
 		"OwnerId":                 owner,
-		"UserId":                  opened.member.UserID,
+		"UserId":                  id,
 		"UserFriendlyName":        name,
-		"UserCanWrite":            access.Decide(opened.person, access.Edit, opened.access),
+		"UserCanWrite":            mayChange(opened.person, opened.access),
 		"UserCanNotWriteRelative": true,
 		"SupportsRename":          true,
-		"UserCanRename":           access.Decide(opened.person, access.Rename, opened.access),
+		"UserCanRename":           access.Decide(opened.person, wopiRenaming.of(opened.call), opened.access),
 		"SupportsUpdate":          true,
 		"SupportsLocks":           false,
 		"LastModifiedTime":        opened.item.Changed.UTC().Format(time.RFC3339),
@@ -242,11 +370,11 @@ func (s *Server) wopiCheckFileInfo(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) wopiGetFile(w http.ResponseWriter, r *http.Request) {
-	opened, ok := s.wopiOpen(w, r, access.Download)
+	opened, ok := s.wopiOpen(w, r, wopiRead)
 	if !ok {
 		return
 	}
-	release, err := s.slots.Wait(r.Context(), transfers.Members, turnWait)
+	release, err := s.slots.Wait(r.Context(), classOf(opened.call), turnWait)
 	if err != nil {
 		if r.Context().Err() == nil {
 			w.Header().Set("Retry-After", "60")
@@ -255,7 +383,12 @@ func (s *Server) wopiGetFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	f, err := s.drive.Download(r.Context(), opened.place, opened.item, nil, "")
+	now, err := opened.again(r.Context()) // it may have waited (again.go)
+	if err != nil {
+		s.wopiFail(w, r, err)
+		return
+	}
+	f, err := s.drive.Download(r.Context(), *now.place, *now.item, nil, "")
 	if err != nil {
 		s.wopiFail(w, r, err)
 		return
@@ -273,7 +406,7 @@ func (s *Server) wopiPutFile(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotImplemented)
 		return
 	}
-	opened, ok := s.wopiOpen(w, r, access.Edit)
+	opened, ok := s.wopiOpen(w, r, wopiSave)
 	if !ok {
 		return
 	}
@@ -283,25 +416,13 @@ func (s *Server) wopiPutFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	unchanged, _ := parseOfficeTime(r.Header.Get("X-COOL-WOPI-Timestamp"))
-	member := opened.member
-	saved, err := s.drive.Save(r.Context(), opened.place, opened.item, r.Body, size, unchanged, drive.By{Member: member.UserID},
+	saved, err := s.drive.Save(r.Context(), *opened.place, *opened.item, r.Body, size, unchanged, opened.by(),
 		func(ctx context.Context) (index.Place, index.Item, error) {
-			p, err := s.drive.Place(ctx, opened.place.ID)
+			now, err := opened.again(ctx)
 			if err != nil {
 				return index.Place{}, index.Item{}, err
 			}
-			it, err := s.drive.Item(ctx, p, opened.item.ID)
-			if err != nil {
-				return index.Place{}, index.Item{}, err
-			}
-			where, err := s.accessAt(ctx, p, idsOf(pathTo(it)))
-			if err != nil {
-				return index.Place{}, index.Item{}, err
-			}
-			if !access.Decide(personOf(member), access.Edit, where) {
-				return index.Place{}, index.Item{}, index.ErrNoItem
-			}
-			return p, it, nil
+			return *now.place, *now.item, nil
 		})
 	if errors.Is(err, drive.ErrChanged) {
 		writeJSON(w, http.StatusConflict, map[string]any{"COOLStatusCode": 1010})
@@ -331,7 +452,7 @@ func (s *Server) wopiRename(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotImplemented)
 		return
 	}
-	opened, ok := s.wopiOpen(w, r, access.Rename)
+	opened, ok := s.wopiOpen(w, r, wopiRenaming)
 	if !ok {
 		return
 	}
@@ -341,10 +462,10 @@ func (s *Server) wopiRename(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := keepExtension(requested, opened.item.Name)
-	it, err := s.drive.Rename(r.Context(), opened.place, opened.item, name, drive.By{Member: opened.member.UserID})
+	it, err := s.drive.Rename(r.Context(), *opened.place, *opened.item, name, opened.by())
 	var bad *drive.BadName
 	var taken *drive.Taken
-	lang := text.Of(r)
+	lang := opened.lang
 	switch {
 	case errors.As(err, &bad):
 		writeJSON(w, http.StatusPreconditionRequired, map[string]any{"Message": bad.Why.In(lang)})

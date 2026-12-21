@@ -40,6 +40,11 @@ func (x *Index) GuestByAddress(ctx context.Context, address string) (Guest, erro
 	return scanGuest(x.db.QueryRowContext(ctx, "SELECT id, address FROM guests WHERE address = ?", address))
 }
 
+// GuestByID finds a guest by their id (ErrNoGuest when there is none).
+func (x *Index) GuestByID(ctx context.Context, id int64) (Guest, error) {
+	return scanGuest(x.db.QueryRowContext(ctx, "SELECT id, address FROM guests WHERE id = ?", id))
+}
+
 // Guests returns every guest, by id.
 func (x *Index) Guests(ctx context.Context) ([]Guest, error) {
 	rows, err := x.db.QueryContext(ctx, "SELECT id, address FROM guests ORDER BY id")

@@ -147,7 +147,8 @@ func TestOfficeEditing(t *testing.T) {
 	if rec := wopiDo(t, wopiH, http.MethodGet, wopiPath(p.ID, other.ID), editor.AccessToken, nil, nil); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("a token for another file: %d", rec.Code)
 	}
-	expired, err := office.Issue(office.Key(secret), "u-bence", p.ID, report.ID, time.Now().Add(-time.Minute))
+	expired, err := office.Issue(office.Key(secret), office.Claims{Kind: office.Member, UserID: "u-bence", PlaceID: p.ID, ItemID: report.ID,
+		Expires: time.Now().Add(-time.Minute)})
 	if err != nil {
 		t.Fatal(err)
 	}

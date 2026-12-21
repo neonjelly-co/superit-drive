@@ -8,15 +8,34 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/neonjelly-co/superit-drive/internal/text"
 )
 
 // TokenLifetime is how long an editor may use one token. Every call checks access again, so the token alone grants
-// nothing once access is taken away; it only says which member and which file the call is about.
+// nothing once access is taken away; it only says who the call is for and which file it is about.
 const TokenLifetime = 10 * time.Hour
 
-// Claims is what a token says: who, which file, and until when.
+// Kind is the kind of person a token was made for.
+type Kind string
+
+const (
+	Member Kind = "member"
+	Guest  Kind = "guest"
+	// Link is a visitor who came with a public link.
+	Link Kind = "link"
+)
+
+// Claims is what a token says: who, which file, and until when. It holds no secret, since whoever has the token can read
+// it: a public link is named by its id, never by its address.
 type Claims struct {
-	UserID  string
+	Kind Kind
+	// UserID is a member's, and ID a guest's or a public link's in the index.
+	UserID string
+	ID     int64
+	// Lang is, for a guest or a visitor, the language they opened the file in: the editor's calls do not say it. A
+	// member's token has none.
+	Lang    text.Lang
 	PlaceID int64
 	ItemID  int64
 	Expires time.Time
@@ -33,49 +52,73 @@ func Key(headerSecret string) []byte {
 	return h.Sum(nil)
 }
 
-// Issue signs a token for one member and one file, until expires. A user id that holds "|" cannot be issued: the
-// token would not be read back as the same id.
-func Issue(key []byte, userID string, placeID, itemID int64, expires time.Time) (string, error) {
-	if userID == "" || strings.Contains(userID, "|") || placeID <= 0 || itemID <= 0 || expires.IsZero() {
+// Issue signs a token that says c. A user id that holds "|" cannot be issued: the token would not be read back as the same
+// id.
+//
+// A member's token has four parts, and a guest's or a visitor's six, the first of them the kind. So no token is ever read
+// as one of another kind, whatever a member's user id is.
+func Issue(key []byte, c Claims) (string, error) {
+	if c.PlaceID <= 0 || c.ItemID <= 0 || c.Expires.IsZero() {
 		return "", ErrToken
 	}
-	payload := userID + "|" + strconv.FormatInt(placeID, 10) + "|" + strconv.FormatInt(itemID, 10) + "|" +
-		strconv.FormatInt(expires.UTC().Unix(), 10)
+	file := strconv.FormatInt(c.PlaceID, 10) + "|" + strconv.FormatInt(c.ItemID, 10) + "|" + strconv.FormatInt(c.Expires.UTC().Unix(), 10)
+	var payload string
+	switch {
+	case c.Kind == Member && c.UserID != "" && !strings.Contains(c.UserID, "|") && c.ID == 0:
+		payload = c.UserID + "|" + file
+	case (c.Kind == Guest || c.Kind == Link) && c.ID > 0 && c.UserID == "":
+		payload = string(c.Kind) + "|" + strconv.FormatInt(c.ID, 10) + "|" + file + "|" + c.Lang.Code()
+	default:
+		return "", ErrToken
+	}
 	body := base64.RawURLEncoding.EncodeToString([]byte(payload))
+	return body + "." + sign(key, body), nil
+}
+
+func sign(key []byte, body string) string {
 	mac := hmac.New(sha256.New, key)
 	mac.Write([]byte(body))
-	return body + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), nil
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
 // Check reads a token. now at or after its expiry is ErrToken, and so is a token signed with another key or altered.
 func Check(key []byte, token string, now time.Time) (Claims, error) {
 	body, sig, ok := strings.Cut(token, ".")
-	if !ok || body == "" || sig == "" || strings.Contains(sig, ".") {
-		return Claims{}, ErrToken
-	}
-	mac := hmac.New(sha256.New, key)
-	mac.Write([]byte(body))
-	got, err := base64.RawURLEncoding.DecodeString(sig)
-	if err != nil || !hmac.Equal(got, mac.Sum(nil)) {
+	if !ok || !hmac.Equal([]byte(sig), []byte(sign(key, body))) {
 		return Claims{}, ErrToken
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(body)
 	if err != nil {
 		return Claims{}, ErrToken
 	}
+	var c Claims
 	parts := strings.Split(string(raw), "|")
-	if len(parts) != 4 || parts[0] == "" {
+	switch len(parts) {
+	case 4:
+		c.Kind, c.UserID, parts = Member, parts[0], parts[1:]
+		if c.UserID == "" {
+			return Claims{}, ErrToken
+		}
+	case 6:
+		c.Kind = Kind(parts[0])
+		c.ID, err = strconv.ParseInt(parts[1], 10, 64)
+		c.Lang, ok = text.Parse(parts[5])
+		if err != nil || c.ID <= 0 || !ok || (c.Kind != Guest && c.Kind != Link) {
+			return Claims{}, ErrToken
+		}
+		parts = parts[2:5]
+	default:
 		return Claims{}, ErrToken
 	}
-	place, err1 := strconv.ParseInt(parts[1], 10, 64)
-	item, err2 := strconv.ParseInt(parts[2], 10, 64)
-	exp, err3 := strconv.ParseInt(parts[3], 10, 64)
+	place, err1 := strconv.ParseInt(parts[0], 10, 64)
+	item, err2 := strconv.ParseInt(parts[1], 10, 64)
+	exp, err3 := strconv.ParseInt(parts[2], 10, 64)
 	if err1 != nil || err2 != nil || err3 != nil || place <= 0 || item <= 0 {
 		return Claims{}, ErrToken
 	}
-	expires := time.Unix(exp, 0).UTC()
-	if !now.Before(expires) {
+	c.PlaceID, c.ItemID, c.Expires = place, item, time.Unix(exp, 0).UTC()
+	if !now.Before(c.Expires) {
 		return Claims{}, ErrToken
 	}
-	return Claims{UserID: parts[0], PlaceID: place, ItemID: item, Expires: expires}, nil
+	return c, nil
 }

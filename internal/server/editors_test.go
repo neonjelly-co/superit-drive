@@ -33,6 +33,8 @@ const sketchPolicy = "default-src 'self'; connect-src 'self' wss:"
 type editorWorld struct {
 	t       *testing.T
 	x       *index.Index
+	d       *drive.Drive
+	dav     *officeDAV // the storage
 	s       *Server
 	h       http.Handler
 	held    *heldList
@@ -78,10 +80,10 @@ func newEditorWorld(t *testing.T, outside bool) *editorWorld {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { x.Close() })
-	_, store := newOfficeDAV(t)
+	dav, store := newOfficeDAV(t)
 	d := drive.New(x, store, drive.Options{})
 	t.Cleanup(d.Stop)
-	w := &editorWorld{t: t, x: x, held: &heldList{l: projectOf(t, everybody+benceToo)}}
+	w := &editorWorld{t: t, x: x, d: d, dav: dav, held: &heldList{l: projectOf(t, everybody+benceToo)}}
 
 	now := time.Now()
 	w.place, err = x.AddMyFiles(ctx, "u-reka", "My files/reka@example.com")

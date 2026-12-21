@@ -235,6 +235,12 @@ var (
 	signInFirst = text.M("Sign in to see this.", "Jelentkezz be, hogy ezt lásd.")
 )
 
+// Outsiders in the editor (office.go): the names everyone who has the file open sees. %s is a guest's address.
+var (
+	guestInEditor   = text.M("%s (guest)", "%s (vendég)")
+	visitorInEditor = text.M("Visitor through a link", "Látogató linken keresztül")
+)
+
 // Visitors with a public link: the answers, and the words of their pages (visitors.go, sendin.go).
 var (
 	// visitorNotHere is the one answer for a link that does not work, and for anything a link does not cover.
