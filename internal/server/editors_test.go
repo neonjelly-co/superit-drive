@@ -33,6 +33,8 @@ const sketchPolicy = "default-src 'self'; connect-src 'self' wss:"
 type editorWorld struct {
 	t       *testing.T
 	x       *index.Index
+	d       *drive.Drive
+	dav     *officeDAV // the storage
 	s       *Server
 	h       http.Handler
 	held    *heldList
@@ -78,10 +80,10 @@ func newEditorWorld(t *testing.T, outside bool) *editorWorld {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { x.Close() })
-	_, store := newOfficeDAV(t)
+	dav, store := newOfficeDAV(t)
 	d := drive.New(x, store, drive.Options{})
 	t.Cleanup(d.Stop)
-	w := &editorWorld{t: t, x: x, held: &heldList{l: projectOf(t, everybody+benceToo)}}
+	w := &editorWorld{t: t, x: x, d: d, dav: dav, held: &heldList{l: projectOf(t, everybody+benceToo)}}
 
 	now := time.Now()
 	w.place, err = x.AddMyFiles(ctx, "u-reka", "My files/reka@example.com")
@@ -531,5 +533,16 @@ func TestAWebSocketMustComeFromTheDrivesOwnPages(t *testing.T) {
 				t.Errorf("asker %d, a WebSocket from %q: %d, want %d", who, origin, rec.Code, want)
 			}
 		}
+	}
+}
+
+// A visitor's address is the link's secret: a refused WebSocket is logged with its route instead.
+func TestTheLogNamesNoPublicLinksAddress(t *testing.T) {
+	w := newEditorWorld(t, true)
+	var log strings.Builder
+	w.s.log = slog.New(slog.NewTextHandler(&log, nil))
+	w.get(visitor, w.page(visitor), "Connection", "Upgrade", "Upgrade", "websocket", "Origin", "https://evil.example")
+	if got := log.String(); strings.Contains(got, w.token) || !strings.Contains(got, `path="GET /s/{token}/items/{item}/sketch"`) {
+		t.Fatalf("the log says %s", got)
 	}
 }

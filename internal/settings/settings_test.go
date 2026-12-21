@@ -321,3 +321,38 @@ func TestParseSize(t *testing.T) {
 		}
 	}
 }
+
+// The editor's address for outsiders is a host of its own: neither the Drive's nor the members' editor's, however either
+// is written, and only with an editor.
+func TestOutsideOfficeAddress(t *testing.T) {
+	read := func(outside string, office bool) (Settings, error) {
+		env := complete()
+		env["DRIVE_OUTSIDE_OFFICE_URL"] = outside
+		if office {
+			env["DRIVE_OFFICE_URL"] = "https://office.example.com"
+			env["DRIVE_OFFICE_DISCOVERY_URL"] = "http://superit-office:9980/hosting/discovery"
+			env["DRIVE_WOPI_LISTEN"] = ":8081"
+			env["DRIVE_WOPI_ADDRESS"] = "http://superit-drive:8081"
+		}
+		return FromEnv(func(k string) string { return env[k] })
+	}
+	if s, err := read("", true); err != nil || s.Office.OutsideURL != nil {
+		t.Fatalf("without an address: %+v, %v", s.Office, err)
+	}
+	for _, good := range []string{"https://office-guests.example.com", "https://office-guests.example.com/", "https://office-guests.example.com:8443", "http://localhost:8080"} {
+		if s, err := read(good, true); err != nil || s.Office.OutsideURL == nil {
+			t.Errorf("%s: %v", good, err)
+		}
+	}
+	for _, bad := range []string{"http://office-guests.example.com", "office-guests.example.com", "https://office-guests.example.com/s/office",
+		"https://office-guests.example.com?x", "https://user@office-guests.example.com", "ftp://office-guests.example.com",
+		"https://files.example.com", "https://FILES.example.com", "https://files.example.com:8443", "https://files.example.com.",
+		"https://office.example.com", "https://Office.Example.com:444"} {
+		if _, err := read(bad, true); err == nil || !strings.Contains(err.Error(), "DRIVE_OUTSIDE_OFFICE_URL") {
+			t.Errorf("%s: %v, want it refused", bad, err)
+		}
+	}
+	if _, err := read("https://office-guests.example.com", false); err == nil || !strings.Contains(err.Error(), "DRIVE_OUTSIDE_OFFICE_URL") {
+		t.Errorf("without an editor: %v", err)
+	}
+}

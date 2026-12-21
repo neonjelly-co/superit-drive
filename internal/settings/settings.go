@@ -60,6 +60,10 @@ type Office struct {
 	WOPIListen string
 	// WOPIAddress is the address the editor uses for that listener, such as http://superit-drive:8081.
 	WOPIAddress *url.URL
+	// OutsideURL is the address guests, and people with a public link, reach the editor at, such as
+	// https://office-guests.example.com: a second name of the Drive itself, which passes on what they may use. nil when
+	// the editor takes none of them.
+	OutsideURL *url.URL
 }
 
 // A Rollback is the storage put back to a snapshot: by a project admin, through Superit's dashboard, on Superit's Drive
@@ -142,6 +146,7 @@ var Variables = []Variable{
 	{Name: "DRIVE_OFFICE_DISCOVERY_URL", Meaning: "Where the Drive reads the editor's discovery document, such as http://superit-office:9980/hosting/discovery. Set with DRIVE_OFFICE_URL."},
 	{Name: "DRIVE_WOPI_LISTEN", Meaning: "Address the Drive's office listener binds, such as :8081. Only the editor reaches it; it is never published through the reverse proxy. Set with DRIVE_OFFICE_URL."},
 	{Name: "DRIVE_WOPI_ADDRESS", Meaning: "Address the editor uses to reach that listener, such as http://superit-drive:8081. Set with DRIVE_OFFICE_URL."},
+	{Name: "DRIVE_OUTSIDE_OFFICE_URL", Meaning: "Address guests, and people with a public link, reach the online editor at, such as https://office-guests.example.com: a second name of the Drive, on a host of its own. Empty: the online editor takes none of them. https, unless the host is localhost. Only with DRIVE_OFFICE_URL."},
 	{Name: "DRIVE_OUTSIDE_EDITORS", Default: "on", Meaning: "Whether guests, and people with a public link, may open files in the Drive's editors: on or off."},
 	{Name: "DRIVE_DRAWINGS", Default: "on", Meaning: "Whether the Drive offers Drawings: on or off."},
 	{Name: "DRIVE_SMTP_HOST", Meaning: "Mail server the Drive sends its mail through (\"shared with you\"), such as smtp.example.com. Empty: the Drive sends no mail, and sharing works without it."},
@@ -214,7 +219,7 @@ func FromEnv(getenv func(string) string) (Settings, error) {
 	}
 	s.Mail = r.mail()
 	s.Rollback = r.rollback()
-	s.Office = r.office()
+	s.Office = r.office(s.Address)
 
 	if err := r.err("the Drive cannot start: "); err != nil {
 		return Settings{}, err
@@ -334,10 +339,14 @@ func (r *reader) mail() Mail {
 
 // office reads the online editor. With none of its settings set, the Drive offers no editing; some without the others
 // are refused, so a mistake never passes for "no editor".
-func (r *reader) office() *Office {
+func (r *reader) office(drive *url.URL) *Office {
+	outside := r.value("DRIVE_OUTSIDE_OFFICE_URL")
 	rawURL, discovery, listen, wopi := r.value("DRIVE_OFFICE_URL"), r.value("DRIVE_OFFICE_DISCOVERY_URL"),
 		r.value("DRIVE_WOPI_LISTEN"), r.value("DRIVE_WOPI_ADDRESS")
 	if rawURL == "" && discovery == "" && listen == "" && wopi == "" {
+		if outside != "" {
+			r.problem("DRIVE_OUTSIDE_OFFICE_URL is set without an online editor: set DRIVE_OFFICE_URL and the settings that go with it too")
+		}
 		return nil
 	}
 	if rawURL == "" || discovery == "" || listen == "" || wopi == "" {
@@ -368,7 +377,38 @@ func (r *reader) office() *Office {
 	} else {
 		o.WOPIAddress = w
 	}
+	if outside != "" {
+		o.OutsideURL = r.outsideOffice(outside, drive, o.URL)
+	}
 	return o
+}
+
+// outsideOffice reads the address outsiders reach the editor at. It must have a host of its own: what runs on the page
+// of an address can do there all that whoever has it open may do, and the editor's page, with an outsider's document in
+// it, must not be where the Drive's or the members' editor is.
+func (r *reader) outsideOffice(raw string, drive, office *url.URL) *url.URL {
+	const name = "DRIVE_OUTSIDE_OFFICE_URL"
+	u, err := parseAddress(raw, false)
+	switch {
+	case err != nil:
+		r.problem(name + " " + err.Error())
+	case u.Scheme != "https" && !localHost(u.Hostname()):
+		r.problem(name + " must be https, unless its host is localhost")
+	case drive != nil && SameHost(u.Host, drive.Host):
+		r.problem(name + " must have a host of its own, not the one of DRIVE_ADDRESS")
+	case office != nil && SameHost(u.Host, office.Host):
+		r.problem(name + " must have a host of its own, not the one of DRIVE_OFFICE_URL")
+	default:
+		return u
+	}
+	return nil
+}
+
+// SameHost says whether two hosts, each with or without a port, name the same one: in any case, and with or without the
+// dot a full name may end with.
+func SameHost(a, b string) bool {
+	name := func(host string) string { return strings.TrimRight((&url.URL{Host: host}).Hostname(), ".") }
+	return strings.EqualFold(name(a), name(b))
 }
 
 // localHost says whether host is this computer, where an editor may be reached over http.

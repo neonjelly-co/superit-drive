@@ -147,7 +147,8 @@ func TestOfficeEditing(t *testing.T) {
 	if rec := wopiDo(t, wopiH, http.MethodGet, wopiPath(p.ID, other.ID), editor.AccessToken, nil, nil); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("a token for another file: %d", rec.Code)
 	}
-	expired, err := office.Issue(office.Key(secret), "u-bence", p.ID, report.ID, time.Now().Add(-time.Minute))
+	expired, err := office.Issue(office.Key(secret), office.Claims{Kind: office.Member, UserID: "u-bence", PlaceID: p.ID, ItemID: report.ID,
+		Expires: time.Now().Add(-time.Minute)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,13 +246,16 @@ type officeOpen struct {
 	CanWrite    bool   `json:"canWrite"`
 }
 
-func openOffice(t *testing.T, h http.Handler, user string, place, item int64) officeOpen {
+func openOffice(t *testing.T, h http.Handler, user string, place, item int64, headers ...string) officeOpen {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/places/%d/items/%d/office", place, item), nil)
 	req.Header.Set(SecretHeader, secret)
 	req.Header.Set(UserIDHeader, user)
 	req.Header.Set(RoleHeader, "member")
 	req.Header.Set("Origin", "https://files.example.com")
+	for i := 0; i < len(headers); i += 2 {
+		req.Header.Set(headers[i], headers[i+1])
+	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {

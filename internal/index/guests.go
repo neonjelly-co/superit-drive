@@ -40,6 +40,11 @@ func (x *Index) GuestByAddress(ctx context.Context, address string) (Guest, erro
 	return scanGuest(x.db.QueryRowContext(ctx, "SELECT id, address FROM guests WHERE address = ?", address))
 }
 
+// GuestByID finds a guest by their id (ErrNoGuest when there is none).
+func (x *Index) GuestByID(ctx context.Context, id int64) (Guest, error) {
+	return scanGuest(x.db.QueryRowContext(ctx, "SELECT id, address FROM guests WHERE id = ?", id))
+}
+
 // Guests returns every guest, by id.
 func (x *Index) Guests(ctx context.Context) ([]Guest, error) {
 	rows, err := x.db.QueryContext(ctx, "SELECT id, address FROM guests ORDER BY id")
@@ -322,6 +327,14 @@ func (x *Index) SessionOf(ctx context.Context, hash []byte, now time.Time) (Gues
 		return Guest{}, time.Time{}, err
 	}
 	return g, time.UnixMilli(ends).UTC(), nil
+}
+
+// SignedIn says whether the guest has a session, in any browser, that has not ended at the time given.
+func (x *Index) SignedIn(ctx context.Context, guest int64, now time.Time) (bool, error) {
+	var is bool
+	err := x.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM guest_sessions WHERE guest_id = ? AND ends_at > ?)`,
+		guest, now.UnixMilli()).Scan(&is)
+	return is, err
 }
 
 // EndSession ends the session whose token's SHA-256 is hash, if there is one.

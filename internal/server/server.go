@@ -12,7 +12,8 @@
 //
 // transfers.go has the routes that move a file's bytes (downloads, zips, uploads), which take turns for the transfer
 // slots (package transfers); visitors.go the public prefix, links.go making and removing public links; guests.go the
-// guests' sign-in and pages, invitations.go inviting them; editors.go the list of editors, and what is open in them.
+// guests' sign-in and pages, invitations.go inviting them; editors.go the list of editors, and what is open in them;
+// officeproxy.go Superit Office for guests and visitors, on a host of its own.
 package server
 
 import (
@@ -80,6 +81,12 @@ type OfficeConfig struct {
 	WOPI *url.URL
 	// Discovery is the latest discovery document, or nil when none has been read.
 	Discovery interface{ Current() *office.Discovery }
+	// Inside is the address the Drive itself reaches the editor at, from the discovery address; Outside is the one
+	// guests and visitors reach it at, through the Drive (DRIVE_OUTSIDE_OFFICE_URL): nil when it takes none of them.
+	Inside, Outside *url.URL
+	// Outsiders says whether it takes them where Outside is set. The released Drive does not yet: the guests' page would
+	// offer New, which cannot make a file for them.
+	Outsiders bool
 }
 
 // Server answers the Drive's HTTP requests.
@@ -114,9 +121,14 @@ type Server struct {
 	asking   map[string]bool
 	// sendPolicy is the Content-Security-Policy of an upload-only link's page (sendin.go).
 	sendPolicy string
-	// office is the online editor, nil when editing is off. officeKey signs the tokens it is given.
-	office    *OfficeConfig
-	officeKey []byte
+	// office is the online editor, nil when editing is off. officeKey signs the tokens it is given, ticketKey the tickets
+	// in its address for outsiders, and personKey makes the ids it knows people by.
+	office                          *OfficeConfig
+	officeKey, ticketKey, personKey []byte
+	// nameKey is the key of the names made up for people who have none to show (shownName).
+	nameKey []byte
+	// outside is what passes the editor on to guests and visitors (officeproxy.go).
+	outside outsideOffice
 	// editors are what opens files in the browser to work on them, and outsideEditors whether guests and visitors may
 	// use those that take them (editors.go). sessions are the files open in them over a connection that stays.
 	editors        []editor
@@ -125,8 +137,6 @@ type Server struct {
 	// drawings are the rooms of open drawings (drawings.go), nil without any.
 	drawings *drawings.Rooms
 	drawers  drawers
-	// nicknames is the key of the names made up for people who have none to show (internal/nickname).
-	nicknames []byte
 	// The log's lines that anyone can cause, each written at most once in seldom.Each: a change refused for its Origin
 	// (logRefusedChange); and, of the asks for a sign-in link, that some were dropped (askForCode), that one came too
 	// soon after a link was sent to its guest, and that too many links were sent to everyone (sendCode).
@@ -157,7 +167,10 @@ func New(c Config) *Server {
 		sharedMails:     newMailCount(sharedMailsPerHour, time.Hour),
 		office:          c.Office,
 		officeKey:       office.Key(c.HeaderSecret),
-		nicknames:       nicknameKey(c.HeaderSecret),
+		ticketKey:       office.TicketKey(c.HeaderSecret),
+		personKey:       office.PersonKey(c.HeaderSecret),
+		nameKey:         nameKey(c.HeaderSecret),
+		outside:         newOutsideOffice(),
 		outsideEditors:  c.OutsideEditors,
 		drawings:        c.Drawings}
 	s.editors = []editor{s.officeEditor(), s.drawingsEditor()}
@@ -196,6 +209,10 @@ type route struct {
 	// guest is true for a route under the guests' prefix (and only there): the person is the guest whose session the
 	// cookie names, or nobody. A guest's route with a place always names an item in it, or an upload in progress.
 	guest bool
+	// office is, for a route of Superit Office's address for outsiders (OfficePrefix, on a host of its own, and only
+	// there), what the request is about: the person is the guest or the link that the address's ticket names, and there is
+	// no place or item in the address (officeproxy.go).
+	office officeRoute
 	// policy is the Content-Security-Policy of the page it serves, when that is not the one every page there has
 	// (policyFor): an editor's page, say.
 	policy string
@@ -290,8 +307,21 @@ func (c call) by() drive.By {
 
 // Handler is the Drive's whole HTTP handler. This is the only place routes are registered.
 func (s *Server) Handler() http.Handler {
-	mux := http.NewServeMux()
+	mux, outside := http.NewServeMux(), http.NewServeMux()
 	for _, rt := range s.routes() {
+		if (rt.office != 0) != strings.HasPrefix(pathOfPattern(rt.pattern), OfficePrefix+"/{ticket}/") {
+			panic("server: route " + rt.pattern + ": every route under the editor's prefix, and no other, is one of the editor's for outsiders")
+		}
+		if rt.office != 0 {
+			if rt.place != "" || rt.item != "" || rt.trashed != "" || rt.upload != "" || rt.inTrash || rt.link != "" || rt.guest || rt.action != "" {
+				panic("server: route " + rt.pattern + " is the editor's for outsiders: its ticket says who, and its token or its session which file")
+			}
+			outside.Handle(rt.pattern, s.guard(rt))
+			if folder, all := strings.CutSuffix(rt.pattern, "/{file...}"); all {
+				outside.HandleFunc(folder, func(w http.ResponseWriter, _ *http.Request) { officeNothing(w) }) // not led to its files
+			}
+			continue
+		}
 		if patternUnderPublicPrefix(rt.pattern) != (rt.link != "" || rt.guest) || patternUnderGuestPrefix(rt.pattern) != rt.guest ||
 			(rt.link != "" && rt.guest) {
 			panic("server: route " + rt.pattern + ": every route under the public prefix, and no other, is a visitor's, with a link, " +
@@ -337,7 +367,8 @@ func (s *Server) Handler() http.Handler {
 		}
 		visitors.ServeHTTP(w, r)
 	}))
-	return s.securityHeaders(s.bodies(mux))
+	outside.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { officeNothing(w) })
+	return s.byHost(s.securityHeaders(s.bodies(mux)), s.bodies(outside))
 }
 
 // WOPIHandler answers the online editor, and nothing else. It is served on its own listener, which only the editor
@@ -366,6 +397,10 @@ func visitorsMethod(rt route) bool {
 // find the place and the item in it, gather the access given there, ask access.Decide, then serve.
 func (s *Server) guard(rt route) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if rt.office != 0 {
+			s.guardOffice(w, r, rt)
+			return
+		}
 		if rt.guest {
 			s.guardGuest(w, r, rt)
 			return
@@ -540,11 +575,16 @@ func (s *Server) fromOwnPage(r *http.Request) bool {
 	if (r.Method == http.MethodGet || r.Method == http.MethodHead) && !opensWebSocket(r) {
 		return true
 	}
+	return fromOrigin(r, s.origin)
+}
+
+// fromOrigin says whether a request came from a page with the origin given, as its Origin header has it.
+func fromOrigin(r *http.Request, origin string) bool {
 	o, err := url.Parse(r.Header.Get("Origin"))
-	if err != nil || (o.Scheme != "http" && o.Scheme != "https") || o.Host == "" || s.origin == "" {
+	if err != nil || (o.Scheme != "http" && o.Scheme != "https") || o.Host == "" || origin == "" {
 		return false // no Origin, "null" (a sandboxed or privacy-stripped page), or not an origin at all
 	}
-	return originOf(o) == s.origin
+	return originOf(o) == origin
 }
 
 // opensWebSocket says whether a request asks for a WebSocket.
@@ -562,10 +602,15 @@ func opensWebSocket(r *http.Request) bool {
 // logRefusedChange logs a change refused because it did not come from the Drive's own pages. Most often DRIVE_ADDRESS
 // is not the address people use; the log says both, so it can be put right. Under the guests' prefix anyone can cause
 // the line, before any session is looked at, and a page on another site can make a member's browser cause it: it is
-// written at most once in seldom.Each, with the method, the path and the Origin cut short.
+// written at most once in seldom.Each, with the method, the path and the Origin cut short. A public link's path is its
+// secret, so for one it is the route instead.
 func (s *Server) logRefusedChange(r *http.Request) {
+	path := r.URL.Path
+	if underPublicPrefix(path) && !underGuestPrefix(path) {
+		path = r.Pattern
+	}
 	s.refusedChanges.Log(s.log, slog.LevelWarn, "refused a change that did not come from the Drive's own pages",
-		"method", seldom.Cut(r.Method), "path", seldom.Cut(r.URL.Path), "origin", seldom.Cut(r.Header.Get("Origin")), "address", s.origin)
+		"method", seldom.Cut(r.Method), "path", seldom.Cut(path), "origin", seldom.Cut(r.Header.Get("Origin")), "address", s.origin)
 }
 
 // originOf is the origin of an address as a browser writes it in Origin: scheme and host in lower case, and the port

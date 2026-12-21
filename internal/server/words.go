@@ -235,6 +235,30 @@ var (
 	signInFirst = text.M("Sign in to see this.", "Jelentkezz be, hogy ezt lásd.")
 )
 
+// Who comes from outside, behind their name in a document that several have open (shownName).
+var (
+	guestShown   = text.M("%s (guest)", "%s (vendég)")
+	visitorShown = text.M("%s (visitor)", "%s (látogató)")
+)
+
+// Why the editor does not open a file for a guest or a visitor (officepages.go, officeproxy.go).
+var (
+	tooLargeHere = text.M("This file is too large to open in the browser here. Download it instead.",
+		"Ez a fájl túl nagy ahhoz, hogy itt a böngészőben megnyíljon. Inkább töltsd le.")
+	guestHasTwo = text.M("You already have two documents open. Close one of them, and try again.",
+		"Már két dokumentumod van nyitva. Zárd be az egyiket, és próbáld újra.")
+	linkHasTwo = text.M("Two documents are open through this link already. Try again once one of them is closed, or download the file.",
+		"Ezen a linken keresztül már két dokumentum van nyitva. Próbáld újra, ha valamelyiket bezárták, vagy töltsd le a fájlt.")
+	outsidersFull = text.M("Too many guests and visitors have documents open right now. Try again later, or download the file.",
+		"Most túl sok vendégnek és látogatónak van nyitva dokumentuma. Próbáld újra később, vagy töltsd le a fájlt.")
+	editorNeedsScript = text.M("Opening a document in the browser needs JavaScript, which is switched off in yours.",
+		"A dokumentumok megnyitásához JavaScript kell, de az a böngésződben ki van kapcsolva.")
+	openAgain = text.M("This document cannot be opened from here any more. Go back to the file, and open it again.",
+		"Ez a dokumentum innen már nem nyitható meg. Menj vissza a fájlhoz, és nyisd meg újra.")
+	officeAway = text.M("The editor does not answer right now. Try again in a moment.",
+		"A szerkesztő most nem válaszol. Próbáld újra egy kis idő múlva.")
+)
+
 // Visitors with a public link: the answers, and the words of their pages (visitors.go, sendin.go).
 var (
 	// visitorNotHere is the one answer for a link that does not work, and for anything a link does not cover.

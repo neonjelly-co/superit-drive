@@ -50,7 +50,7 @@ func (s *Server) editorRoutes() []route {
 	var out []route
 	for _, e := range s.editors {
 		for _, rt := range e.routes {
-			if (rt.guest || rt.link != "") && !s.takesOutsiders(e) {
+			if (rt.guest || rt.link != "" || rt.office != 0) && !s.takesOutsiders(e) {
 				continue
 			}
 			out = append(out, rt)
@@ -120,16 +120,23 @@ func (s *Server) editorList(w http.ResponseWriter, _ *http.Request, c call) {
 // The session is about the file where it is now: renamed or moved within its place it goes on, and in another place, as
 // in the trash, it ends. A guest's also ends when they sign out.
 func (s *Server) enterSession(r *http.Request, c call, name string, lost func(now sessions.May)) (*sessions.Entry, error) {
-	ses := sessions.Session{Editor: name, Lost: lost, Check: func(ctx context.Context) (sessions.May, time.Time, error) {
+	return s.enterSessionOf(r.Context(), c, name, lost, func(ctx context.Context) (sessions.May, time.Time, error) {
 		return s.mayNow(ctx, r, c)
-	}}
+	})
+}
+
+// enterSessionOf is enterSession for a session whose request does not say who is asking the way the Drive's own pages do:
+// may is asked what they may do instead.
+func (s *Server) enterSessionOf(ctx context.Context, c call, name string, lost func(now sessions.May),
+	may func(context.Context) (sessions.May, time.Time, error)) (*sessions.Entry, error) {
+	ses := sessions.Session{Editor: name, Lost: lost, Check: may}
 	switch {
 	case c.link != nil:
 		ses.Link = c.link.ID
 	case c.guest != nil:
 		ses.Guest = c.guest.ID
 	}
-	return s.sessions.Enter(r.Context(), ses)
+	return s.sessions.Enter(ctx, ses)
 }
 
 // mayNow is what whoever made the call c may do with its file now, decided again on everything read again, and when
@@ -146,6 +153,12 @@ func (s *Server) mayNow(ctx context.Context, r *http.Request, c call) (sessions.
 	if now.place.ID != c.place.ID {
 		return sessions.Nothing, time.Time{}, nil // a link followed its file into another place; what is open did not
 	}
+	may, until := mayWith(now)
+	return may, until, nil
+}
+
+// mayWith is what the call now, as it was just decided, lets its person do with the file, and when that may end by itself.
+func mayWith(now call) (sessions.May, time.Time) {
 	var until time.Time
 	for _, g := range now.grants {
 		if g.Ends.After(now.access.Now) && (until.IsZero() || g.Ends.Before(until)) {
@@ -153,9 +166,9 @@ func (s *Server) mayNow(ctx context.Context, r *http.Request, c call) (sessions.
 		}
 	}
 	if mayChange(now.person, now.access) {
-		return sessions.Change, until, nil
+		return sessions.Change, until
 	}
-	return sessions.View, until, nil
+	return sessions.View, until
 }
 
 // mayChange says whether the person may change the contents of the file at where: a member or a guest, each by their own

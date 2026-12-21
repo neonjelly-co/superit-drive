@@ -59,6 +59,11 @@ func (d *Drive) GuestByAddress(ctx context.Context, address string) (index.Guest
 	return d.index.GuestByAddress(ctx, members.Address(address))
 }
 
+// GuestByID finds a guest by their id (index.ErrNoGuest otherwise).
+func (d *Drive) GuestByID(ctx context.Context, id int64) (index.Guest, error) {
+	return d.index.GuestByID(ctx, id)
+}
+
 // Invite invites the guest whose address is given to a live item of the place, as role, until ends (zero: no end date),
 // by the member by, and returns them. invited says whether they had no invitation there: they are mailed about it. It
 // is a change inside the place, so it takes the place's lock, as Give does.
@@ -165,6 +170,11 @@ func (d *Drive) SessionOf(ctx context.Context, token string) (index.Guest, time.
 		return index.Guest{}, time.Time{}, index.ErrNoSession
 	}
 	return d.index.SessionOf(ctx, tokenHash(token), d.now())
+}
+
+// SignedIn says whether the guest is signed in, in any browser.
+func (d *Drive) SignedIn(ctx context.Context, guest int64) (bool, error) {
+	return d.index.SignedIn(ctx, guest, d.Now())
 }
 
 // SignOut ends the session whose token is given.

@@ -118,18 +118,21 @@ var turnName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // sending is w for a transfer's bytes: each write gives the person stall more to take them. done takes the deadline
 // away again, as the connection may serve another request.
-func sending(w http.ResponseWriter) (out io.Writer, done func()) {
+func sending(w http.ResponseWriter) (out io.Writer, done func()) { return sendingWithin(w, stall) }
+
+func sendingWithin(w http.ResponseWriter, stall time.Duration) (out io.Writer, done func()) {
 	rc := http.NewResponseController(w)
-	return deadlineWriter{w, rc}, func() { _ = rc.SetWriteDeadline(time.Time{}) }
+	return deadlineWriter{w, rc, stall}, func() { _ = rc.SetWriteDeadline(time.Time{}) }
 }
 
 type deadlineWriter struct {
-	w  io.Writer
-	rc *http.ResponseController
+	w     io.Writer
+	rc    *http.ResponseController
+	stall time.Duration
 }
 
 func (d deadlineWriter) Write(p []byte) (int, error) {
-	_ = d.rc.SetWriteDeadline(time.Now().Add(stall))
+	_ = d.rc.SetWriteDeadline(time.Now().Add(d.stall))
 	return d.w.Write(p)
 }
 
