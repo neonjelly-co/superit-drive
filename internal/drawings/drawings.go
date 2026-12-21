@@ -82,13 +82,17 @@ var (
 // A Person is someone who opens a drawing, and what they do with its file: each is done as them, and decided again
 // when it is done.
 type Person struct {
+	// File is the file's name as it was when they opened it.
+	File string
+	// ID is who they are, the same in each of their windows. Nobody is told.
+	ID string
+	// Name is what the others in the drawing are told they are called, or "" for a person whose name those may not know.
+	Name string
 	// Load opens the file, and says when it was changed last.
 	Load func(ctx context.Context) (body io.ReadCloser, changed time.Time, err error)
 	// Save replaces the file with body, of size bytes, if it is still the one changed at unchanged, and says when it is
 	// changed now.
 	Save func(ctx context.Context, body io.Reader, size int64, unchanged time.Time) (changed time.Time, err error)
-	// Name is the file's name as it was when they opened it.
-	Name string
 }
 
 // Rooms are the open drawings. Use New.
@@ -189,6 +193,13 @@ func (rs *Rooms) take(memory, disk int64) bool {
 	rs.memory += memory
 	rs.disk += disk
 	return true
+}
+
+// count counts memory that a room has taken, or given back, already.
+func (rs *Rooms) count(memory int64) {
+	rs.taken.Lock()
+	defer rs.taken.Unlock()
+	rs.memory += memory
 }
 
 // turn waits until a file may be read or written.

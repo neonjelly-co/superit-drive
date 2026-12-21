@@ -18,6 +18,12 @@ const (
 	saveMost = 5 * time.Minute
 	// closingRetry is how soon a save that failed is tried again while the Drive stops.
 	closingRetry = time.Second
+	// deletedFor is how long a room at least remembers a deleted element while there is space for it (forgetDeleted).
+	deletedFor = time.Hour
+	// imageWait is how long a save waits for an image that an element shows and that is not here yet, and maxMissing for
+	// how many at most.
+	imageWait  = time.Minute
+	maxMissing = 1000
 	// maxEditors is how many of those who changed the drawing a room remembers, to save it as one who still may.
 	maxEditors = 20
 )
@@ -56,8 +62,15 @@ type room struct {
 	why   string
 	// unsure is what was being written when a save failed without the storage saying so: it may be there all the same.
 	unsure *written
+	// kept is when the last save that went well began: the file has every change from before.
+	kept time.Time
+	// missing are images that a change showed and that are not here, with the time until which they are waited for.
+	missing map[string]time.Time
 	// closing is set when the Drive stops: everything is saved at once.
 	closing bool
+	// joins counts everyone who ever joined, and persons gives each person a number of the room's own.
+	joins   int64
+	persons map[string]int64
 }
 
 // written is what a save wrote.
@@ -68,7 +81,7 @@ type written struct {
 
 func newRoom(rs *Rooms, key Key) *room {
 	return &room{rooms: rs, key: key, ready: make(chan struct{}), wake: make(chan struct{}, 1), places: 1,
-		members: map[*Session]struct{}{}}
+		members: map[*Session]struct{}{}, missing: map[string]time.Time{}, persons: map[string]int64{}}
 }
 
 func stack() string { return string(debug.Stack()) }
@@ -89,7 +102,10 @@ func (r *room) leave(s *Session) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.places--
-	delete(r.members, s)
+	if _, joined := r.members[s]; joined {
+		delete(r.members, s)
+		r.tellPeople()
+	}
 	r.look()
 }
 
@@ -244,11 +260,20 @@ func (r *room) step() (done bool) {
 }
 
 // due is when the changes not saved yet are to be: Quiet after the last one, but Latest after the first one however
-// many follow; at once when nobody is there or the Drive stops; and after a save that failed, when it is tried again.
-// Call it with mu held.
+// many follow; a little later while an image is on its way; at once when nobody is there or the Drive stops; and after a
+// save that failed, when it is tried again. Call it with mu held.
 func (r *room) due() time.Time {
 	due := r.last.Add(r.rooms.timing.Quiet)
-	if latest := r.first.Add(r.rooms.timing.Latest); latest.Before(due) {
+	latest := r.first.Add(r.rooms.timing.Latest)
+	if latest.Before(due) {
+		due = latest
+	}
+	for _, until := range r.missing {
+		if until.After(due) {
+			due = until
+		}
+	}
+	if latest = latest.Add(imageWait); latest.Before(due) {
 		due = latest
 	}
 	if r.places == 0 || r.closing {
@@ -307,6 +332,7 @@ type saving struct {
 	copy      copied
 	version   uint64
 	first     time.Time
+	began     time.Time
 	unchanged time.Time
 	unsure    *written
 	// as are those it may be made as, the first one first.
@@ -316,8 +342,10 @@ type saving struct {
 func (r *room) start() saving {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	at := saving{copy: r.d.copy(), version: r.version, first: r.first, unchanged: r.changed, unsure: r.unsure, as: slices.Clone(r.editors)}
+	at := saving{copy: r.d.copy(), version: r.version, first: r.first, began: time.Now(), unchanged: r.changed, unsure: r.unsure,
+		as: slices.Clone(r.editors)}
 	r.first = time.Time{} // a change from now on is one that this save does not have
+	clear(r.missing)      // and what has not come by now was waited for long enough
 	for s := range r.members {
 		if s.mayChange() && !slices.Contains(at.as, s) {
 			at.as = append(at.as, s)
@@ -332,7 +360,8 @@ func (r *room) wrote(at saving, changed time.Time, wrote *written, err error) {
 	defer r.mu.Unlock()
 	defer r.tellSaved()
 	if err == nil {
-		r.changed, r.saved = changed, at.version
+		r.changed, r.saved, r.kept = changed, at.version, at.began
+		r.forgetDeleted(time.Now().Add(-deletedFor))
 		r.again, r.tries, r.why, r.unsure = time.Time{}, 0, "", nil
 		return
 	}
@@ -458,8 +487,51 @@ func (r *room) join(s *Session) Reason {
 		return Restarting
 	}
 	r.members[s] = struct{}{}
+	r.joins++
+	s.number = r.joins
+	if s.who = r.persons[s.person.ID]; s.who == 0 {
+		s.who = int64(len(r.persons)) + 1
+		r.persons[s.person.ID] = s.who
+	}
 	s.joined()
+	r.tellPeople()
 	return ""
+}
+
+// tellPeople tells everyone who is there. Call it with mu held.
+func (r *room) tellPeople() {
+	for s := range r.members {
+		s.peopleChanged()
+	}
+}
+
+// people are those who are there, in the order they came. Call it with mu held.
+func (r *room) people() []personOut {
+	people := make([]personOut, 0, len(r.members))
+	for s := range r.members {
+		people = append(people, personOut{ID: s.number, Who: s.who, Name: s.person.Name})
+	}
+	slices.SortFunc(people, func(a, b personOut) int { return cmp.Compare(a.ID, b.ID) })
+	return people
+}
+
+// point notes where a person points and what they have selected, and passes it on. It is no change to the drawing:
+// nothing is saved for it.
+func (r *room) point(from *Session, m *fromBrowser) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, in := r.members[from]; !in {
+		return
+	}
+	from.at = m.at
+	if m.selected != nil {
+		from.selected = *m.selected
+	}
+	for s := range r.members {
+		if s != from {
+			s.pointed(from, m.selected != nil)
+		}
+	}
 }
 
 // change puts what from sent into the drawing, and passes it on. What the person may not change, or the drawing has a
@@ -475,7 +547,11 @@ func (r *room) change(from *Session, m *fromBrowser) {
 		from.taken(m.n, r.notTheirs(m))
 		return
 	}
-	var changed []string
+	var came, moved []*element
+	spared := false
+	full := func(old *element, more int64) bool {
+		return old == nil && len(r.d.elements) >= r.rooms.lim.Elements || more > 0 && r.d.memory+more > r.rooms.lim.Memory
+	}
 	for _, e := range m.elements {
 		old := r.d.elements[e.id]
 		if old != nil && !e.newer(old) {
@@ -487,17 +563,40 @@ func (r *room) change(from *Session, m *fromBrowser) {
 		more := e.size()
 		if old != nil {
 			more -= old.size()
-		} else if len(r.d.elements) >= r.rooms.lim.Elements {
+		}
+		if full(old, more) && !spared {
+			spared = true
+			r.forgetDeleted(time.Now())
+		}
+		if full(old, more) || !r.rooms.take(more, 0) {
 			refused = append(refused, refusal{e.id, whyFull})
 			continue
 		}
-		if more > 0 && r.d.memory+more > r.rooms.lim.Memory || !r.rooms.take(more, 0) {
-			refused = append(refused, refusal{e.id, whyFull})
-			continue
+		if e.deleted {
+			e.gone = time.Now().UnixNano()
 		}
 		r.d.memory += more
 		r.d.elements[e.id] = e
-		changed = append(changed, e.id)
+		came = append(came, e)
+		if old == nil || old.index != e.index {
+			moved = append(moved, e)
+		}
+		if e.image != "" && !e.deleted && r.d.images[e.image] == nil {
+			from.lacks(e.image)
+			if _, waits := r.missing[e.image]; !waits && len(r.missing) < maxMissing {
+				r.missing[e.image] = time.Now().Add(imageWait)
+			}
+		}
+	}
+	settled, more := r.d.settle(moved)
+	r.d.memory += more
+	r.rooms.count(more)
+	for _, e := range settled {
+		from.behind(e.id)
+	}
+	changed := make([]string, len(came))
+	for i, e := range came {
+		changed[i] = e.id
 	}
 	settings := false
 	for _, f := range m.settings {
@@ -514,6 +613,49 @@ func (r *room) change(from *Session, m *fromBrowser) {
 		}
 	}
 	r.edited(from)
+}
+
+// forgetDeleted forgets the elements that were deleted before before, once the file does not have them any more either
+// and everyone in the room has been told. A deleted element is kept until then, because someone may come back with a
+// copy from before, which would be a new shape to a room that knows nothing of it. After that such a copy is found out
+// by the browser itself (web/src/drawings/connection.ts), but for one that was deleted before any save had it.
+// Call it with mu held.
+func (r *room) forgetDeleted(before time.Time) {
+	if r.kept.IsZero() {
+		return
+	}
+	if r.kept.Before(before) {
+		before = r.kept
+	}
+	for id, e := range r.d.elements {
+		if !e.deleted || e.gone >= before.UnixNano() {
+			continue
+		}
+		told := true
+		for s := range r.members {
+			told = told && !s.untold(id)
+		}
+		if told {
+			delete(r.d.elements, id)
+			r.d.memory -= e.size()
+			r.rooms.count(-e.size())
+		}
+	}
+}
+
+// forgetImages forgets the images that no element shows, the deleted ones included, that a room still knows. When one
+// is wanted again after all, the browser that shows it is asked for it. Call it with mu held.
+func (r *room) forgetImages() {
+	used := map[string]bool{}
+	for _, e := range r.d.elements {
+		used[e.image] = true
+	}
+	for id, img := range r.d.images {
+		if !used[id] {
+			r.d.drop(img)
+			r.rooms.take(0, -img.size)
+		}
+	}
 }
 
 // notTheirs refuses what a person who may only watch sent: it may have been on its way when they became one, and they
@@ -551,6 +693,16 @@ func (r *room) edited(by *Session) {
 	r.look()
 }
 
+// shows says whether an element that is not deleted shows an image. Call it with mu held.
+func (r *room) shows(image string) bool {
+	for _, e := range r.d.elements {
+		if e.image == image && !e.deleted {
+			return true
+		}
+	}
+	return false
+}
+
 // addImage takes an image that from sent, and has it sent to those who asked for it. One the drawing has already is
 // the same one: an image's id says what is in it.
 func (r *room) addImage(from *Session, img *image) (why string) {
@@ -564,6 +716,10 @@ func (r *room) addImage(from *Session, img *image) (why string) {
 		img.remove()
 		return ""
 	}
+	if r.d.disk+img.size > r.rooms.lim.File {
+		r.forgetDeleted(time.Now())
+		r.forgetImages()
+	}
 	if r.d.disk+img.size > r.rooms.lim.File || !r.rooms.take(0, img.size) {
 		img.remove()
 		return whyFull
@@ -572,6 +728,10 @@ func (r *room) addImage(from *Session, img *image) (why string) {
 	r.d.disk += img.size
 	for s := range r.members {
 		s.arrived(img.id)
+	}
+	if _, waited := r.missing[img.id]; waited || r.shows(img.id) {
+		delete(r.missing, img.id)
+		r.edited(from) // it came after the element that shows it: the file has to have it
 	}
 	return ""
 }

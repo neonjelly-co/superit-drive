@@ -334,7 +334,7 @@ func (d *drawing) arrange(order []*element) error {
 			if err := e.set("index", index); err != nil {
 				return err
 			}
-			index = nextIndex(index)
+			index = nextWhole(index)
 		}
 		d.elements[e.id] = e
 	}

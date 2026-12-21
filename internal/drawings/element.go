@@ -22,6 +22,8 @@ type element struct {
 	// image is the id of the image it shows, or "".
 	image string
 	raw   []byte
+	// gone is when a deleted one came into the room, as the clock counts nanoseconds.
+	gone int64
 }
 
 // room is what an element takes in memory, about: its text, and what the room keeps beside it.
@@ -190,7 +192,7 @@ func checkChange(e *element, f *fields) error {
 	switch {
 	case e.id == "":
 		return odd("it has no id")
-	case e.version < 1:
+	case e.version < 1 || e.version == maxWhole:
 		return odd("it has no version")
 	case !validIndex(e.index):
 		return odd("its index is none")
@@ -229,49 +231,6 @@ func runs(link string) bool {
 		return true
 	}
 	return false
-}
-
-// The order of elements is a fractional index: text that sorts, with a new one possible between any two (the npm
-// package fractional-indexing). It is a whole number written so that it sorts ("a0" to "az", then "b00" and so on; "Zz"
-// and below for less), and a fraction after it.
-const digits = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-
-// maxIndex is the longest index taken. One grows by a character for every few elements put between the same two.
-const maxIndex = 512
-
-// validIndex says whether the package would take an index.
-func validIndex(index string) bool {
-	if index == "" || len(index) > maxIndex {
-		return false
-	}
-	for i := range len(index) {
-		if strings.IndexByte(digits, index[i]) < 0 {
-			return false
-		}
-	}
-	whole := 0
-	switch head := index[0]; {
-	case head >= 'a' && head <= 'z':
-		whole = int(head-'a') + 2
-	case head >= 'A' && head <= 'Z':
-		whole = int('Z'-head) + 2
-	}
-	return whole > 0 && len(index) >= whole && index != "A"+strings.Repeat("0", 26) &&
-		(len(index) == whole || index[len(index)-1] != '0')
-}
-
-// nextIndex is the whole number after index, itself a whole number.
-func nextIndex(index string) string {
-	b := []byte(index)
-	for i := len(b) - 1; i > 0; i-- {
-		if d := strings.IndexByte(digits, b[i]); d < len(digits)-1 {
-			b[i] = digits[d+1]
-			return string(b)
-		}
-		b[i] = '0'
-	}
-	// All its digits were the last one: one digit more. ('a' to 'z' are all a drawing's order ever needs from "a0" on.)
-	return string(b[0]+1) + string(b[1:]) + "0"
 }
 
 // with is the element's text with the field key set to value (JSON), in its place or added at the end.

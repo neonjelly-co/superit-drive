@@ -16,7 +16,9 @@ import { ArrowLeft, Download } from "lucide-react";
 import { Component, type ComponentProps, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { lang, t } from "../i18n";
-import { type Canvas, Connection, type Element, type Image, type Settings, type Status } from "./connection";
+import { type Canvas, Connection, type Element, type Image, type Peer, type Pointer, type Settings, type Status } from "./connection";
+import { ready } from "./merge";
+import { collaborators, People, persons } from "./people";
 import { onlyImage } from "./scene-files";
 
 type Scene = ReturnType<ExcalidrawImperativeAPI["getSceneElementsIncludingDeleted"]>;
@@ -56,8 +58,12 @@ class ExcalidrawCanvas implements Canvas {
 	private opened: Scene = [];
 	private before: Settings = {};
 	private mine: Settings = {};
+	private peers: readonly Peer[] = [];
 
-	constructor(private readonly start: (data: ExcalidrawInitialDataState) => void) {}
+	constructor(
+		private readonly start: (data: ExcalidrawInitialDataState) => void,
+		private readonly shown: (peers: readonly Peer[]) => void,
+	) {}
 
 	open(elements: Element[], settings: Settings) {
 		this.opened = shown(elements);
@@ -74,6 +80,7 @@ class ExcalidrawCanvas implements Canvas {
 			this.before = now;
 			for (const next of this.waiting) next();
 			this.waiting = [];
+			this.api.updateScene({ collaborators: collaborators(this.peers) });
 			return;
 		}
 		for (const [k, v] of Object.entries(now)) if (v !== this.before[k]) this.mine = { ...this.mine, [k]: v };
@@ -86,12 +93,15 @@ class ExcalidrawCanvas implements Canvas {
 			return;
 		}
 		const state = this.api.getAppState();
-		const remote = shown(elements) as Parameters<typeof reconcileElements>[1];
+		const here = this.api.getSceneElementsIncludingDeleted();
+		// What is being drawn, resized or written at this moment stays as it is until it is let go.
+		const busy = new Set([state.newElement?.id, state.multiElement?.id, state.resizingElement?.id, state.editingTextElement?.id]);
+		const remote = ready(here, shown(elements), busy) as unknown as Parameters<typeof reconcileElements>[1];
 		const appState = settingsOf(settings);
 		this.before = { ...this.before, ...appState };
 		this.mine = Object.fromEntries(Object.entries(this.mine).filter(([k]) => !(k in appState)));
 		this.api.updateScene({
-			elements: reconcileElements(this.api.getSceneElementsIncludingDeleted(), remote, state),
+			elements: reconcileElements(here, remote, state),
 			appState: appState as Pick<AppState, "viewBackgroundColor">,
 			// What others draw is not this person's to undo.
 			captureUpdate: CaptureUpdateAction.NEVER,
@@ -112,6 +122,12 @@ class ExcalidrawCanvas implements Canvas {
 			return;
 		}
 		if (image.dataURL.startsWith("data:image/")) this.api.addFiles([image as unknown as BinaryFileData]);
+	}
+
+	others(peers: readonly Peer[]) {
+		this.shown(peers);
+		this.peers = peers;
+		if (this.loaded) this.api?.updateScene({ collaborators: collaborators(peers) });
 	}
 
 	/** The drawing as it is on this page, as an .excalidraw file. */
@@ -157,7 +173,15 @@ const linkTo = (id: string) => {
 export default function DrawingPage({ placeId, itemId }: { placeId: number; itemId: number }) {
 	const [data, setData] = useState<ExcalidrawInitialDataState | null>(null);
 	const [status, setStatus] = useState<Status | null>(null);
-	const [canvas] = useState(() => new ExcalidrawCanvas(setData));
+	const [peers, setPeers] = useState<readonly Peer[]>([]);
+	const [canvas] = useState(
+		() =>
+			new ExcalidrawCanvas(setData, (now) => {
+				// They move all the time, and here is shown only who they are.
+				const who = (peers: readonly Peer[]) => `${peers.length} ${persons(peers).map((p) => `${p.who} ${p.name}`).join("\n")}`;
+				setPeers((before) => (who(before) === who(now) ? before : now));
+			}),
+	);
 	const connection = useRef<Connection | null>(null);
 
 	useEffect(() => {
@@ -175,10 +199,16 @@ export default function DrawingPage({ placeId, itemId }: { placeId: number; item
 		const shownAgain = (e: PageTransitionEvent) => {
 			if (e.persisted) window.location.reload();
 		};
+		// Whoever looks at another page points nowhere in this one.
+		const hidden = () => {
+			if (document.hidden) c.point(null);
+		};
+		document.addEventListener("visibilitychange", hidden);
 		window.addEventListener("online", online);
 		window.addEventListener("beforeunload", leaving);
 		window.addEventListener("pageshow", shownAgain);
 		return () => {
+			document.removeEventListener("visibilitychange", hidden);
 			window.removeEventListener("online", online);
 			window.removeEventListener("beforeunload", leaving);
 			window.removeEventListener("pageshow", shownAgain);
@@ -205,9 +235,13 @@ export default function DrawingPage({ placeId, itemId }: { placeId: number; item
 		(_: unknown, state: AppState) => {
 			canvas.changed(state);
 			connection.current?.touched();
+			connection.current?.select(Object.keys(state.selectedElementIds));
 		},
 		[canvas],
 	);
+	const points = useCallback(({ pointer, button }: { pointer: { x: number; y: number; tool: Pointer["tool"] }; button: "down" | "up" }) => {
+		connection.current?.point({ x: tenth(pointer.x), y: tenth(pointer.y), tool: pointer.tool, down: button === "down" });
+	}, []);
 
 	const downloadCopy = () => {
 		const file = canvas.file();
@@ -227,9 +261,12 @@ export default function DrawingPage({ placeId, itemId }: { placeId: number; item
 					<ArrowLeft className="size-4" />
 				</button>
 				<h1 className="min-w-0 truncate text-sm font-medium">{name || t.drawings.whiteboard}</h1>
-				<p role="status" className="ml-auto shrink-0 pr-2 text-xs text-muted-foreground">
-					{status && data && <Saved status={status} />}
-				</p>
+				<div className="ml-auto flex shrink-0 items-center gap-3 pr-2">
+					<People peers={peers} />
+					<p role="status" className="text-xs text-muted-foreground">
+						{status && data && <Saved status={status} />}
+					</p>
+				</div>
 			</header>
 			{note && (
 				<div role="alert" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-card px-4 py-2 text-sm">
@@ -263,7 +300,16 @@ export default function DrawingPage({ placeId, itemId }: { placeId: number; item
 							</div>
 						}
 					>
-						<Whiteboard canvas={canvas} data={data} name={name} canChange={status?.canChange ?? false} drawn={drawn} downloadCopy={downloadCopy} />
+						<Whiteboard
+							canvas={canvas}
+							data={data}
+							name={name}
+							canChange={status?.canChange ?? false}
+							together={peers.length > 0}
+							drawn={drawn}
+							points={points}
+							downloadCopy={downloadCopy}
+						/>
 					</Boundary>
 				) : (
 					status?.phase !== "ended" && <p className="p-6 text-sm text-muted-foreground">{t.drawings.opening}</p>
@@ -273,6 +319,9 @@ export default function DrawingPage({ placeId, itemId }: { placeId: number; item
 	);
 }
 
+/** Where somebody points needs no more digits than this. */
+const tenth = (n: number) => Math.round(n * 10) / 10;
+
 const button = "shrink-0 rounded-md border border-border bg-card px-3 py-1.5 text-sm font-medium text-foreground hover:bg-muted";
 
 type WhiteboardProps = {
@@ -280,12 +329,15 @@ type WhiteboardProps = {
 	data: ExcalidrawInitialDataState;
 	name: string;
 	canChange: boolean;
+	/** Whether somebody else is there: Excalidraw then offers its laser pointer beside the tools. */
+	together: boolean;
 	drawn: (elements: unknown, state: AppState) => void;
+	points: NonNullable<ComponentProps<typeof Excalidraw>["onPointerUpdate"]>;
 	downloadCopy: () => void;
 };
 
 /** Excalidraw, without what the Drive does in its place or does not do. */
-function Whiteboard({ canvas, data, name, canChange, drawn, downloadCopy }: WhiteboardProps) {
+function Whiteboard({ canvas, data, name, canChange, together, drawn, points, downloadCopy }: WhiteboardProps) {
 	const [onLinkOpen] = useState(() => openLink(canvas));
 	return (
 		<Excalidraw
@@ -294,6 +346,8 @@ function Whiteboard({ canvas, data, name, canChange, drawn, downloadCopy }: Whit
 			}}
 			initialData={data}
 			onChange={drawn}
+			onPointerUpdate={points}
+			isCollaborating={together}
 			name={name}
 			viewModeEnabled={!canChange}
 			langCode={lang === "hu" ? "hu-HU" : "en"}

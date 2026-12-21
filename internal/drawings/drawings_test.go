@@ -34,7 +34,9 @@ type disk struct {
 
 func (d *disk) person(name string) Person {
 	return Person{
-		Name: "Plan.excalidraw",
+		File: "Plan.excalidraw",
+		ID:   name,
+		Name: strings.ToUpper(name),
 		Load: func(context.Context) (io.ReadCloser, time.Time, error) {
 			d.mu.Lock()
 			defer d.mu.Unlock()
@@ -122,6 +124,8 @@ type browser struct {
 	left    sync.Once
 	ended   chan struct{}
 	session *Session
+	// slow is set for one whose got the test sends itself.
+	slow bool
 }
 
 func (b *browser) Read(ctx context.Context) (bool, io.Reader, error) {
@@ -156,6 +160,16 @@ func (b *browser) send(format string, args ...any) {
 	b.in <- frame{false, fmt.Appendf(nil, format, args...)}
 }
 
+// got tells the Drive that a message has been dealt with, as the page does.
+func (b *browser) got(what string) {
+	go func() {
+		select {
+		case b.in <- frame{false, []byte(`{"type":"got","of":"` + what + `"}`)}:
+		case <-b.gone:
+		}
+	}()
+}
+
 type message struct {
 	Type     string           `json:"type"`
 	May      string           `json:"may"`
@@ -166,7 +180,16 @@ type message struct {
 	Images   []string         `json:"images"`
 	Elements []map[string]any `json:"elements"`
 	AppState map[string]any   `json:"appState"`
-	image    []byte
+	You      int64            `json:"you"`
+	People   []personOut      `json:"people"`
+	Pointers []struct {
+		ID       int64
+		X, Y     *float64
+		Tool     string
+		Down     bool
+		Selected []string
+	} `json:"pointers"`
+	image []byte
 }
 
 // next is the next message of one of the types given ("bytes": an image); others are passed over.
@@ -182,6 +205,13 @@ func (b *browser) next(types ...string) message {
 				if err := json.Unmarshal(f.b, &m); err != nil {
 					b.t.Fatalf("not JSON: %v: %s", err, f.b)
 				}
+			}
+			switch {
+			case b.slow:
+			case m.Type == "open", m.Type == "change":
+				b.got("change")
+			case m.Type == "pointers":
+				b.got("pointers")
 			}
 			for _, want := range types {
 				if m.Type == want {
@@ -720,7 +750,7 @@ func TestWhoeverSendsTooFastWaits(t *testing.T) {
 		for range 6000 {
 			b.send(`{"type":"none"}`)
 		}
-		if took := time.Since(start); took < 45*time.Second || took > 55*time.Second {
+		if took := time.Since(start); took < 18*time.Second || took > 22*time.Second {
 			t.Fatalf("6000 messages were read in %v", took)
 		}
 		b.close()
@@ -749,7 +779,7 @@ func TestRoomsAreBounded(t *testing.T) {
 func TestIndices(t *testing.T) {
 	last := "a0"
 	for range 100_000 {
-		next := nextIndex(last)
+		next := nextWhole(last)
 		if next <= last || !validIndex(next) {
 			t.Fatalf("%q after %q", next, last)
 		}

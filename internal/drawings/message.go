@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"math"
 	"regexp"
 )
 
@@ -28,6 +29,15 @@ import (
 //	      whether the file holds everything that was taken. After "failed" the Drive goes on trying.
 //	{"type": "may", "may": "view"}
 //	      from now on this person can only watch.
+//	{"type": "want", "images": ["<id>", …]}
+//	      images that elements from this browser show, and the Drive does not have. The browser sends those it has.
+//	{"type": "people", "you": 4, "people": [{"id": 4, "who": 1, "name": "Réka Kovács"}, …]}
+//	      everyone who has the drawing open, this browser included, whenever that changes. id is a window's, who the
+//	      person's, who may have several: numbers of this room, that say nothing anywhere else. A name is as the Drive
+//	      knows the person, or "" for one whose name is not told.
+//	{"type": "pointers", "pointers": [{"id": 5, "x": 10.5, "y": -3, "tool": "laser", "down": true, "selected": ["<id>", …]}, …]}
+//	      where others point now, in the drawing, and what they have selected when that is another than before. Without
+//	      x and y they point nowhere.
 //	{"type": "closed", "why": …}
 //	      the last one, before the Drive ends the connection: one of the Reasons, which it also gives as it closes.
 //	an image (binary), that was asked for.
@@ -40,9 +50,13 @@ import (
 //	      element whose image is not here.
 //	{"type": "want", "images": ["<id>", …]}
 //	      images to be sent: at once those that are here, and any other when it comes.
+//	{"type": "pointer", "x": 10.5, "y": -3, "tool": "pointer" | "laser", "down": false, "selected": ["<id>", …]}
+//	      where this person points, or nowhere without x and y, and what they have selected when that is another than
+//	      before. It is told to the others, and never saved.
+//	{"type": "got", "of": "change" | "pointers"}
+//	      the last "change" (or "open"), or "pointers", is dealt with. The Drive sends the next one only then, with
+//	      everything since: so a slow line gets less, and not later and later. A browser may take its time over it.
 //	an image (binary).
-//
-// Cursors and selections (neonjelly-co/superit#108) are a type of their own, each way, that changes nothing here.
 
 // Reason is why a session ended, or did not begin.
 type Reason string
@@ -90,19 +104,47 @@ type fromBrowser struct {
 	refused  []refusal
 	settings []field
 	images   []string
+	of       string
+	at       *pointer
+	selected *[]string
+}
+
+// pointer is where somebody points.
+type pointer struct {
+	X    float64 `json:"x"`
+	Y    float64 `json:"y"`
+	Tool string  `json:"tool"`
+	Down bool    `json:"down"`
+}
+
+type pointerOut struct {
+	ID int64 `json:"id"`
+	*pointer
+	Selected *[]string `json:"selected,omitempty"`
+}
+
+type personOut struct {
+	ID   int64  `json:"id"`
+	Who  int64  `json:"who"`
+	Name string `json:"name"`
 }
 
 const (
 	// maxWants is how many images one message asks for.
 	maxWants = 10_000
-	// maxSetting is the longest value of a setting.
-	maxSetting = 100
+	// maxSelected is how many elements somebody's selection may have to be told to others. A browser tells none of a
+	// larger one.
+	maxSelected = 200
+	// farthest is as far from the middle as anybody points.
+	farthest = 1e9
 )
 
 // readMessage reads a text message. An element that may not go into the drawing is in refused; anything that is not
 // such a message at all is an error.
 func readMessage(b []byte) (*fromBrowser, error) {
 	m := &fromBrowser{}
+	var x, y *float64
+	at := pointer{Tool: "pointer"}
 	s := newScanner(bytes.NewReader(b))
 	word := func(to any) error {
 		raw, err := s.raw(maxKey)
@@ -120,6 +162,35 @@ func readMessage(b []byte) (*fromBrowser, error) {
 			return word(&m.kind)
 		case "n":
 			return word(&m.n)
+		case "of":
+			return word(&m.of)
+		case "x":
+			return word(&x)
+		case "y":
+			return word(&y)
+		case "down":
+			return word(&at.Down)
+		case "tool":
+			var tool string
+			err := word(&tool)
+			if tool == "laser" {
+				at.Tool = tool
+			}
+			return err
+		case "selected":
+			ids := []string{}
+			m.selected = &ids
+			return s.array(func() error {
+				var id string
+				if err := word(&id); err != nil {
+					return err
+				}
+				if len(ids) == maxSelected || len(id) > maxID {
+					return errTooLong
+				}
+				ids = append(ids, id)
+				return nil
+			})
 		case "elements":
 			return s.array(func() error {
 				e, f, err := readElement(s, len(b))
@@ -161,6 +232,10 @@ func readMessage(b []byte) (*fromBrowser, error) {
 	})
 	if err != nil {
 		return nil, err
+	}
+	if x != nil && y != nil && math.Abs(*x) <= farthest && math.Abs(*y) <= farthest {
+		at.X, at.Y = *x, *y
+		m.at = &at
 	}
 	return m, s.end()
 }

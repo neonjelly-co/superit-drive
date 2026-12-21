@@ -1,12 +1,12 @@
 // The connection of an open drawing, against a Drive and a canvas made up here: what is sent, what is sent again, and
 // what the person is told. The Drive's side of the same messages is tested in internal/drawings. Run with `bun test`.
 import { afterEach, describe, expect, test } from "bun:test";
-import { type Canvas, Connection, type Element, type Image, type Settings, type Status, usual } from "./connection";
+import { type Canvas, Connection, type Element, type Image, type Peer, type Settings, type Status, usual } from "./connection";
 
-const times = { ...usual, together: 2, again: 5, longest: 20, silence: 100, image: 40 };
+const times = { ...usual, together: 2, again: 5, longest: 20, silence: 100, image: 40, point: 5, pointers: 10, changes: 5 };
 const soon = (ms = 15) => new Promise((resolve) => setTimeout(resolve, ms));
 
-type Message = { type: string; n?: number; elements?: Element[]; images?: string[]; appState?: Settings };
+type Message = { type: string; of?: string; selected?: string[]; x?: number; n?: number; elements?: Element[]; images?: string[]; appState?: Settings };
 
 /** A WebSocket whose other end is the test. */
 class Socket {
@@ -16,9 +16,13 @@ class Socket {
 	onmessage: ((e: { data: unknown }) => void) | null = null;
 	onclose: ((e: { code: number; reason: string }) => void) | null = null;
 	got: Message[] = [];
+	/** What it said that it has dealt with. */
+	dealt: (string | undefined)[] = [];
 	send(data: string | Uint8Array) {
 		if (this.closed) return;
-		this.got.push(typeof data === "string" ? JSON.parse(data) : { type: "bytes", images: [JSON.parse(new TextDecoder().decode(data)).id] });
+		const m: Message = typeof data === "string" ? JSON.parse(data) : { type: "bytes", images: [JSON.parse(new TextDecoder().decode(data)).id] };
+		if (m.type === "got") this.dealt.push(m.of);
+		else this.got.push(m);
 	}
 	close() {
 		this.closed = true;
@@ -43,6 +47,10 @@ class Page implements Canvas {
 	set: Settings = {};
 	images = new Map<string, Image>();
 	busy = "";
+	peers: readonly Peer[] = [];
+	others(peers: readonly Peer[]) {
+		this.peers = peers;
+	}
 	open(elements: Element[]) {
 		this.merge(elements);
 	}
@@ -279,6 +287,146 @@ describe("a connection that is lost", () => {
 		const { c } = await open({}, () => ({ status: 404, message: "Not here." }));
 		expect(c.status).toMatchObject({ phase: "ended", message: "Not here." });
 	});
+});
+
+describe("a shape that is here and not in the Drive any more", () => {
+	/** Opens a drawing the file of which has a, b and c, changes some, and comes back to one that has only what is given. */
+	const comeBack = async (change: (o: Awaited<ReturnType<typeof open>>) => Promise<void> | void, back: Element[], saved = true) => {
+		const o = await open({ elements: [el("a", 3), el("b", 5), el("c", 1)] });
+		if (saved) o.last().says({ type: "save", state: "saved" });
+		await change(o);
+		o.last().drops();
+		await soon(40);
+		o.last().says({ type: "open", may: "change", elements: back, images: [], appState: {} });
+		await soon();
+		const live = o.page.elements().filter((e) => !e.isDeleted).map((e) => e.id);
+		return { ...o, live, sent: o.last().changes().flatMap((m) => m.elements?.map((e) => e.id)) };
+	};
+
+	test("was deleted meanwhile when the file had it so", async () => {
+		const { live, sent, c } = await comeBack(() => {}, [el("b", 5)]);
+		expect(live).toEqual(["b"]);
+		expect(sent).toEqual([]);
+		expect(c.status.unsent).toBe(false);
+	});
+
+	test("and comes back when that is undone here", async () => {
+		const { last, drawn } = await comeBack(() => {}, []);
+		drawn(el("a", 5));
+		await soon();
+		expect(last().changes().flatMap((m) => m.elements?.map((e) => e.id))).toEqual(["a"]);
+	});
+
+	test("goes back when it was changed here since: it is work somebody would lose", async () => {
+		const { live, sent } = await comeBack((o) => o.drawn(el("a", 4)), []);
+		expect(live).toEqual(["a"]);
+		expect(sent).toEqual(["a"]);
+	});
+
+	test("goes back when the Drive had it, and was killed before the file did", async () => {
+		const { live, sent } = await comeBack(async (o) => {
+			o.last().says({ type: "save", state: "waiting" });
+			o.last().says({ type: "change", elements: [el("theirs", 2)] });
+			o.drawn(el("mine", 1));
+			await soon();
+			o.last().takes();
+		}, [el("a", 3), el("b", 5), el("c", 1)]);
+		expect(live).toEqual(["a", "b", "c", "theirs", "mine"]);
+		expect(sent).toEqual(["theirs", "mine"]);
+	});
+
+	test("goes back when it was still on its way as the file was saved", async () => {
+		const { sent } = await comeBack(async (o) => {
+			o.drawn(el("a", 4), el("mine", 1));
+			await soon();
+			o.last().says({ type: "save", state: "saved" });
+		}, [el("b", 5)]);
+		expect(sent).toEqual(["a", "mine"]);
+	});
+
+	test("goes back when nothing is known of the file", async () => {
+		const { sent } = await comeBack(() => {}, [], false);
+		expect(sent).toEqual(["a", "b", "c"]);
+	});
+});
+
+describe("others in the drawing", () => {
+	const people = (...ids: [number, number, string][]) => ({ type: "people", you: 1, people: ids.map(([id, who, name]) => ({ id, who, name })) });
+
+	test("are shown with where they point, and gone when they or the connection are", async () => {
+		const { page, last } = await open();
+		last().says(people([1, 1, "Réka"], [2, 1, "Réka"], [3, 2, "Bence"]));
+		expect(page.peers.map((p) => [p.name, p.self])).toEqual([["Réka", true], ["Bence", false]]);
+		last().says({ type: "pointers", pointers: [{ id: 3, x: 1, y: 2, tool: "laser", down: true, selected: ["a"] }, { id: 9, x: 1, y: 1 }] });
+		expect(page.peers[1]).toMatchObject({ at: { x: 1, y: 2, tool: "laser", down: true }, selected: ["a"] });
+		last().says({ type: "pointers", pointers: [{ id: 3 }] });
+		expect(page.peers[1]).toMatchObject({ at: undefined, selected: ["a"] });
+		last().says(people([1, 1, "Réka"], [3, 2, "Bence"]));
+		expect(page.peers[0]).toMatchObject({ id: 3, selected: ["a"] });
+		last().drops();
+		expect(page.peers).toEqual([]);
+	});
+
+	test("are told where this person points: not too often, the last of it, and not when there is nobody", async () => {
+		const { c, last } = await open();
+		c.point({ x: 1, y: 1, tool: "pointer", down: false });
+		c.select(["a"]);
+		await soon();
+		expect(last().got).toEqual([]);
+		last().says(people([1, 1, "Réka"], [3, 2, "Bence"]));
+		await soon();
+		expect(last().got).toEqual([{ type: "pointer", x: 1, y: 1, tool: "pointer", down: false, selected: ["a"] } as never]);
+		for (let x = 0; x < 50; x++) c.point({ x, y: 1, tool: "pointer", down: false });
+		c.select(["a"]);
+		await soon();
+		expect(last().got.length).toBeLessThanOrEqual(3);
+		expect(last().got.at(-1)).toEqual({ type: "pointer", x: 49, y: 1, tool: "pointer", down: false } as never);
+		last().bufferedAmount = 1e6; // a line that does not keep up
+		c.point(null);
+		await soon(30);
+		expect(last().got.at(-1)?.x).toBe(49);
+		last().bufferedAmount = 0;
+		await soon(30);
+		expect(last().got.at(-1)).toEqual({ type: "pointer" });
+		c.select(Array.from({ length: 1000 }, (_, i) => `e${i}`));
+		await soon();
+		expect(last().got.at(-1)?.selected).toEqual([]);
+		expect(c.status.unsent).toBe(false);
+	});
+
+	test("are told of by the Drive only as fast as this page takes it in", async () => {
+		const { last } = await open();
+		await soon(5);
+		expect(last().dealt).toEqual(["change"]);
+		last().says({ type: "change", elements: [el("a")] });
+		last().says({ type: "pointers", pointers: [] });
+		expect(last().dealt.length).toBe(1);
+		await soon(30);
+		expect(last().dealt).toEqual(["change", "change", "pointers"]);
+	});
+});
+
+test("an image the Drive lacks after all is sent when it asks", async () => {
+	const { page, last, drawn } = await open({ elements: [], images: ["f"] });
+	page.images.set("f", { id: "f", dataURL: "data:image/png;base64,AAAA" });
+	drawn(el("p", 1, { fileId: "f" }));
+	await soon();
+	expect(last().got.map((m) => m.type)).toEqual(["change"]);
+	last().says({ type: "want", images: ["f"] });
+	last().takes();
+	await soon();
+	expect(last().got.map((m) => m.type)).toEqual(["change", "bytes"]);
+});
+
+test("what the Drive has older than here goes there again", async () => {
+	const { last, drawn } = await open({ elements: [el("a", 1)] });
+	drawn(el("a", 4, { isDeleted: true }));
+	await soon();
+	last().takes();
+	// The Drive had forgotten that it was deleted, and got an older copy from somebody.
+	last().says({ type: "change", elements: [el("a", 2)] });
+	await soon();
+	expect(last().changes().flatMap((m) => m.elements?.map((e) => e.version))).toEqual([4, 4]);
 });
 
 test("leaving sends what was drawn in the last moment", async () => {

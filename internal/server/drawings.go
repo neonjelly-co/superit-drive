@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -116,7 +117,9 @@ func (s *Server) openDrawing(w http.ResponseWriter, r *http.Request, c call) {
 // the file as them, it is decided again.
 func (s *Server) drawingPerson(r *http.Request, c call) drawings.Person {
 	return drawings.Person{
-		Name: c.item.Name,
+		File: c.item.Name,
+		ID:   c.member.UserID,
+		Name: cmp.Or(c.member.DisplayName, c.member.Email),
 		Load: func(ctx context.Context) (io.ReadCloser, time.Time, error) {
 			now, err := s.drawingAgain(ctx, r, c)
 			if err != nil {

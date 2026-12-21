@@ -37,6 +37,16 @@ type penMessage struct {
 	Refused  []any            `json:"refused"`
 	Images   []string         `json:"images"`
 	Elements []map[string]any `json:"elements"`
+	You      int              `json:"you"`
+	People   []struct {
+		ID, Who int
+		Name    string
+	} `json:"people"`
+	Pointers []struct {
+		ID       int
+		X, Y     *float64
+		Selected []string
+	} `json:"pointers"`
 }
 
 func drawingPath(placeID, itemID int64) string {
@@ -72,6 +82,9 @@ func (p *pen) next(types ...string) penMessage {
 				p.t.Fatalf("%v: %s", err, b)
 			}
 		}
+		if what := map[string]string{"open": "change", "change": "change", "pointers": "pointers"}[m.Type]; what != "" {
+			_ = p.ws.Write(ctx, websocket.MessageText, []byte(`{"type":"got","of":"`+what+`"}`)) // as the page does
+		}
 		if slices.Contains(types, m.Type) {
 			return m
 		}
@@ -95,6 +108,16 @@ func (p *pen) draw(id string, more string) {
 	p.n++
 	p.send(false, fmt.Sprintf(`{"type":"change","n":%d,"elements":[%s]}`, p.n, shape(id, more)))
 	if m := p.next("taken"); m.N != p.n || len(m.Refused) != 0 {
+		p.t.Fatalf("%s was taken as %+v", id, m)
+	}
+}
+
+// refused tries to put a shape in the drawing as somebody who may only watch, who is told that it is not in it.
+func (p *pen) refused(id string) {
+	p.t.Helper()
+	p.n++
+	p.send(false, fmt.Sprintf(`{"type":"change","n":%d,"elements":[%s]}`, p.n, shape(id, "")))
+	if m := p.next("taken"); m.N != p.n || fmt.Sprint(m.Refused) != "[map[id:"+id+" why:view]]" {
 		p.t.Fatalf("%s was taken as %+v", id, m)
 	}
 }
@@ -241,7 +264,7 @@ func TestWhoMayDoWhatWithADrawing(t *testing.T) {
 	if viewer.opened.May != "view" {
 		t.Fatalf("opened as %+v", viewer.opened)
 	}
-	viewer.draw("planted", "")
+	viewer.refused("planted")
 	editor.draw("mine", "")
 	if m := viewer.next("change"); len(m.Elements) != 1 || m.Elements[0]["id"] != "mine" {
 		t.Fatalf("a viewer sees %+v", m)
@@ -261,10 +284,46 @@ func TestWhoMayDoWhatWithADrawing(t *testing.T) {
 	if m := was.next("may"); m.May != "view" {
 		t.Fatalf("told %+v", m)
 	}
-	was.draw("too late", "")
+	was.refused("too late")
 	editor.leave()
 	was.leave()
 	holds(t, d, rekasTop+"/Plan.excalidraw", "mine", "bences")
+}
+
+// The others in a drawing learn a person's name, as the Drive has it, and nothing else of them.
+func TestWhoElseHasADrawingOpen(t *testing.T) {
+	t.Parallel()
+	d := harness.Start(t, reka, bence)
+	c := d.As(reka)
+	placeID, _ := myFiles(t, d, reka)
+	plan := uploadedInto(t, c, placeID, 0, "Plan.excalidraw", []byte(emptyDrawing))
+	ok(t, "sharing", share(t, c, placeID, plan.ID, bence, "viewer"))
+	owner, viewer := draws(t, c, placeID, plan.ID), draws(t, d.As(bence), placeID, plan.ID)
+	people := viewer.next("people")
+	if len(people.People) != 2 || people.You != 2 || people.People[0].Name != reka.DisplayName || people.People[1].Name != bence.DisplayName {
+		t.Fatalf("told %+v", people)
+	}
+	owner.send(false, `{"type":"pointer","x":12.5,"y":-3,"name":"Somebody else","id":2}`)
+	if m := viewer.next("pointers"); len(m.Pointers) != 1 || m.Pointers[0].ID != 1 || *m.Pointers[0].X != 12.5 {
+		t.Fatalf("told %+v", m)
+	}
+	viewer.send(false, `{"type":"pointer","x":1,"y":1}`)
+	kind, b, err := owner.ws.Read(t.Context())
+	for err == nil && !strings.Contains(string(b), `"pointers"`) {
+		for _, secret := range []string{bence.Email, bence.UserID, reka.Email, reka.UserID} {
+			if strings.Contains(string(b), secret) {
+				t.Errorf("a message has %q: %s", secret, b)
+			}
+		}
+		kind, b, err = owner.ws.Read(t.Context())
+	}
+	if err != nil || kind != websocket.MessageText || string(b) != `{"pointers":[{"id":2,"x":1,"y":1,"tool":"pointer","down":false}],"type":"pointers"}` {
+		t.Fatalf("told %s: %v", b, err)
+	}
+	owner.leave()
+	if m := viewer.next("people"); len(m.People) != 1 {
+		t.Fatalf("told %+v", m)
+	}
 }
 
 func TestADrawingChangedElsewhereIsNotOverwritten(t *testing.T) {

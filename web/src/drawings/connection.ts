@@ -5,6 +5,14 @@
 // `known` is what the Drive has, as far as this side can tell: each element's version. Whatever the canvas has newer
 // than that is sent. So nothing has to be remembered while there is no connection: when there is one again the Drive
 // says what it has, and the same comparison finds what it lacks.
+//
+// One thing the comparison alone would get wrong: a shape that is here and that the Drive does not know. Either it is
+// lost there (the Drive was killed before it was saved) or was never there, and is to be sent; or somebody deleted it
+// while there was no connection, and nobody remembers: a file does not say what was deleted, and a room only does for
+// as long as it is open. `file` tells them apart: what the file held for sure when the Drive said "saved" last. Of a
+// shape that the file held just as it is here, and that is not in the drawing any more, it is known that it was
+// deleted, and it is here too. One that was changed here since then stays, and goes back into the drawing: it is work
+// that somebody would lose.
 
 /** An element of a drawing, as far as this side reads it. */
 export type Element = {
@@ -19,6 +27,19 @@ export type Image = { readonly id: string; readonly dataURL: string };
 /** The settings that belong to the drawing. */
 export type Settings = { readonly [key: string]: unknown };
 
+/** Where somebody points in the drawing. */
+export type Pointer = { readonly x: number; readonly y: number; readonly tool: "pointer" | "laser"; readonly down: boolean };
+/** Another window that has the drawing open. who is the person, name what the Drive calls them, or "". */
+export type Peer = {
+	readonly id: number;
+	readonly who: number;
+	/** Whether it is this person's own. */
+	readonly self: boolean;
+	readonly name: string;
+	readonly at?: Pointer;
+	readonly selected: readonly string[];
+};
+
 export type Canvas = {
 	/** Shows the drawing that was opened, the first time. */
 	open(elements: Element[], settings: Settings): void;
@@ -31,6 +52,8 @@ export type Canvas = {
 	unfinished(e: Element): boolean;
 	image(id: string): Image | undefined;
 	addImage(image: Image): void;
+	/** Shows who else is there now, where they point and what they have selected. */
+	others(peers: readonly Peer[]): void;
 };
 
 /** Why the Drive ended it, or does not take or save something (internal/drawings/message.go). */
@@ -74,7 +97,17 @@ export const usual = {
 	longest: 30_000,
 	/** How long an element waits for its image. */
 	image: 10_000,
+	/** The least time between two messages of where this person points, and between two that this page takes in: of
+	 * others' pointers, and of what they draw. */
+	point: 50,
+	pointers: 50,
+	changes: 30,
 };
+
+/** As many selected elements are told to others; of more, none (maxSelected in internal/drawings/message.go). */
+const SELECTED = 200;
+/** With more than so much still on its way out, nobody is told where this person points. */
+const CROWDED = 4096;
 
 /** The most elements' bytes sent in one message, and how many messages go without an answer. */
 const BATCH = 256 << 10;
@@ -87,6 +120,9 @@ type Known = { version: number; nonce: number };
 const newer = (e: Element, than: Known | undefined) =>
 	!than || e.version > than.version || (e.version === than.version && e.versionNonce < than.nonce);
 const knownOf = (e: Element): Known => ({ version: e.version, nonce: e.versionNonce });
+/** Whether the copy a of an element stands against the copy b: Excalidraw's rule, and the Drive's (internal/drawings). */
+export const stands = (a: Element, b: Element) => newer(a, knownOf(b));
+const isNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 export class Connection {
@@ -103,6 +139,7 @@ export class Connection {
 	private left = 0;
 
 	private known = new Map<string, Known>();
+	private file = new Map<string, Known>();
 	private knownSettings: Settings = {};
 	/** Images the Drive has, or that are on their way to it. */
 	private there = new Set<string>();
@@ -119,6 +156,14 @@ export class Connection {
 	/** Others' elements the canvas did not take, because the one here was being changed. */
 	private later = new Map<string, Element>();
 	private limits = { message: 1 << 20, image: 8 << 20 };
+
+	private peers = new Map<number, Peer>();
+	/** Where this person points and what they have selected, and what of it the Drive has not been told. */
+	private at: Pointer | null = null;
+	private selected: readonly string[] = [];
+	private toPoint = { at: false, selected: false };
+	private pointed = 0;
+	private pointing: ReturnType<typeof setTimeout> | undefined;
 
 	private pushing: ReturnType<typeof setTimeout> | undefined;
 	private retrying: ReturnType<typeof setTimeout> | undefined;
@@ -141,6 +186,42 @@ export class Connection {
 		if (!this.status.unsent && this.lacks()) this.say({ unsent: true });
 	}
 
+	/** This person points somewhere, or nowhere (null): called as often as it likes. */
+	point(at: Pointer | null) {
+		if (at === this.at) return;
+		this.at = at;
+		this.toPoint.at = true;
+		this.tellPointer();
+	}
+
+	/** This person has selected something else. */
+	select(ids: readonly string[]) {
+		const now = ids.length > SELECTED ? [] : ids;
+		if (now.length === this.selected.length && now.every((id, i) => id === this.selected[i])) return;
+		this.selected = now;
+		this.toPoint.selected = true;
+		this.tellPointer();
+	}
+
+	private tellPointer() {
+		this.pointing ??= setTimeout(
+			() => {
+				this.pointing = undefined;
+				const { at, selected } = this.toPoint;
+				// Alone, it is told to whoever comes.
+				if (!this.ws || !this.ready || this.peers.size === 0 || !(at || selected)) return;
+				this.pointed = Date.now();
+				if (this.ws.bufferedAmount > CROWDED) {
+					this.tellPointer();
+					return;
+				}
+				this.toPoint = { at: false, selected: false };
+				this.ws.send(JSON.stringify({ type: "pointer", ...this.at, ...(selected ? { selected: this.selected } : {}) }));
+			},
+			Math.max(0, this.pointed + this.times.point - Date.now()),
+		);
+	}
+
 	/** Tries at once, as when the network is back. */
 	retry() {
 		if (this.disposed || this.status.phase !== "lost" || this.ws || !this.retrying) return;
@@ -160,6 +241,7 @@ export class Connection {
 		if (this.opened) this.push();
 		this.disposed = true;
 		clearTimeout(this.pushing);
+		clearTimeout(this.pointing);
 		clearTimeout(this.retrying);
 		clearInterval(this.watching);
 		this.ws?.close(1000);
@@ -243,6 +325,19 @@ export class Connection {
 		this.sent.clear();
 		this.sentImages = [];
 		this.wanted.clear();
+		if (this.peers.size > 0) {
+			this.peers.clear();
+			this.canvas.others([]);
+		}
+	}
+
+	/** Tells the Drive that its last message of a type is dealt with, so that the next can come: not at once, which
+	 * would be more often than anybody sees. */
+	private got(of: "change" | "pointers", within: number) {
+		const ws = this.ws;
+		setTimeout(() => {
+			if (ws && this.ws === ws) ws.send(`{"type":"got","of":"${of}"}`);
+		}, within);
 	}
 
 	private hear(m: unknown) {
@@ -251,9 +346,11 @@ export class Connection {
 		const settings = isObject(m.appState) ? m.appState : {};
 		switch (m.type) {
 			case "open": {
+				this.got("change", 0);
 				this.ready = true;
 				this.tries = 0;
 				this.known = new Map(elements.map((e) => [e.id, knownOf(e)]));
+				this.toPoint = { at: this.at !== null, selected: this.selected.length > 0 };
 				this.there = new Set(Array.isArray(m.images) ? (m.images as string[]) : []);
 				this.refused.clear();
 				this.refusedImages.clear();
@@ -262,7 +359,7 @@ export class Connection {
 				if (this.opened) {
 					// What was set here while there was no connection stays; the elements say themselves which is newer.
 					const mine = this.settingsChanged();
-					this.take(elements, Object.fromEntries(Object.entries(settings).filter(([k]) => !(k in mine))));
+					this.take(this.deletedMeanwhile().concat(elements), Object.fromEntries(Object.entries(settings).filter(([k]) => !(k in mine))));
 					this.knownSettings = settings;
 				} else {
 					this.opened = true;
@@ -274,12 +371,28 @@ export class Connection {
 				this.push();
 				break;
 			}
-			case "change":
-				for (const e of elements) if (newer(e, this.known.get(e.id))) this.known.set(e.id, knownOf(e));
+			case "change": {
+				this.got("change", this.times.changes);
+				// What the Drive says is what it has, but for what is on its way there and it had not seen yet.
+				const onTheWay = this.onTheWay();
+				for (const e of elements) if (!onTheWay.has(e.id) || newer(e, this.known.get(e.id))) this.known.set(e.id, knownOf(e));
 				this.knownSettings = { ...this.knownSettings, ...settings };
 				this.take(elements, settings);
 				this.want();
 				this.touched();
+				break;
+			}
+			case "want":
+				// It asks for images of shapes that were sent without: this page thought that it had them.
+				for (const id of Array.isArray(m.images) ? (m.images as string[]) : []) if (!this.sentImages.includes(id)) this.there.delete(id);
+				this.touched();
+				break;
+			case "people":
+				this.people(Number(m.you), Array.isArray(m.people) ? (m.people as Peer[]) : []);
+				break;
+			case "pointers":
+				this.got("pointers", this.times.pointers);
+				this.pointers(Array.isArray(m.pointers) ? (m.pointers as Record<string, unknown>[]) : []);
 				break;
 			case "taken":
 				this.taken(Number(m.n), Array.isArray(m.refused) ? (m.refused as { id: string; why: Reason }[]) : []);
@@ -296,6 +409,14 @@ export class Connection {
 				break;
 			}
 			case "save":
+				if (m.state === "saved") {
+					const held = [...this.onTheWay()].map((id) => [id, this.file.get(id)] as const);
+					this.file = new Map(this.known);
+					for (const [id, was] of held) {
+						if (was) this.file.set(id, was);
+						else this.file.delete(id);
+					}
+				}
 				this.say({ save: m.state === "failed" || m.state === "waiting" ? m.state : "saved", saveWhy: typeof m.why === "string" ? m.why : undefined });
 				break;
 			case "may":
@@ -305,6 +426,52 @@ export class Connection {
 				this.over(typeof m.why === "string" ? m.why : "");
 				break;
 		}
+	}
+
+	/** The elements sent and not answered yet. */
+	private onTheWay(): Set<string> {
+		return new Set([...this.sent.values()].flatMap((had) => [...had.keys()]));
+	}
+
+	/** Of what is here, as deleted: what the file held, and is not in the drawing that was just opened again. */
+	private deletedMeanwhile(): Element[] {
+		return this.canvas.elements().flatMap((e) => {
+			const held = this.file.get(e.id);
+			if (e.isDeleted || this.known.has(e.id) || held?.version !== e.version || held.nonce !== e.versionNonce) return [];
+			const deleted = { ...e, isDeleted: true, version: e.version + 1, versionNonce: 0 };
+			this.known.set(e.id, knownOf(deleted)); // so it is not sent, not even while it is still in somebody's hand here
+			return [deleted];
+		});
+	}
+
+	private people(me: number, people: Peer[]) {
+		const alone = this.peers.size === 0;
+		const here = new Map<number, Peer>();
+		const self = people.find((p) => isObject(p) && p.id === me)?.who;
+		for (const p of people) {
+			if (!isObject(p) || !isNumber(p.id) || !isNumber(p.who) || p.id === me) continue;
+			here.set(p.id, { selected: [], ...this.peers.get(p.id), id: p.id, who: p.who, self: p.who === self, name: String(p.name ?? "") });
+		}
+		this.peers = here;
+		if (alone && here.size > 0) {
+			this.toPoint = { at: this.at !== null, selected: this.selected.length > 0 };
+			this.tellPointer();
+		}
+		this.canvas.others([...here.values()]);
+	}
+
+	private pointers(pointers: Record<string, unknown>[]) {
+		for (const p of pointers) {
+			const peer = isObject(p) ? this.peers.get(p.id as number) : undefined;
+			if (!peer) continue;
+			const { x, y } = p;
+			this.peers.set(peer.id, {
+				...peer,
+				at: isNumber(x) && isNumber(y) ? { x, y, tool: p.tool === "laser" ? "laser" : "pointer", down: p.down === true } : undefined,
+				selected: Array.isArray(p.selected) ? (p.selected as string[]) : peer.selected,
+			});
+		}
+		this.canvas.others([...this.peers.values()]);
 	}
 
 	/** Puts others' elements on the canvas, and keeps those it did not take for the next time. */

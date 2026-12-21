@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -34,7 +35,7 @@ const (
 	// A connection may send bytesRate bytes and messagesRate messages a second for long, and burstFor seconds' worth at
 	// once. Past that it is not read any further until it is within them again, so whoever draws fast is never cut off.
 	bytesRate    = 1 << 20
-	messagesRate = 100
+	messagesRate = 200
 	burstFor     = 10 * time.Second
 
 	// maxUntaken is how many answers wait for a browser that does not take them, before it is disconnected.
@@ -51,6 +52,11 @@ type Session struct {
 	// wake has the writer look at what there is to send. left is closed when the session is to end.
 	wake chan struct{}
 	left chan struct{}
+
+	// Who they are to the others in the room, where they point and what they have selected. The room's lock guards these.
+	number, who int64 // of this session, and of the person, who may have several
+	at          *pointer
+	selected    []string
 
 	mu sync.Mutex // the last one: nothing else is locked with it held
 	// may is what the person may do now. It only ever goes down.
@@ -70,12 +76,21 @@ type Session struct {
 	toRefused  []refusal
 	toAnswers  []string // for each image they sent, why it was not taken, or ""
 	toSaved    *[2]string
+	saidSaved  [2]string // what they were told last
+	toLack     []string  // images that the Drive asks them for
+	toPeople   bool
+	toPointers map[*Session]bool // who pointed elsewhere; true: and has something else selected
+
+	// behindOn and behindPointing are set from when changes, or pointers, were sent until the browser says that it has
+	// them. No more go out until then: on a slow line they would only lie in the buffers on the way, each older than the
+	// last, and everything else behind them.
+	behindOn, behindPointing bool
 }
 
 // Session prepares a person's session over conn. Until Run says otherwise they may change the drawing.
 func (rs *Rooms) Session(person Person, conn Conn) *Session {
 	return &Session{rooms: rs, person: person, conn: conn, may: sessions.Change, wake: make(chan struct{}, 1), left: make(chan struct{}),
-		toElements: map[string]bool{}, wants: map[string]bool{}}
+		toElements: map[string]bool{}, wants: map[string]bool{}, toPointers: map[*Session]bool{}}
 }
 
 // Lost tells the session that the person may do less than before (sessions.Session.Lost): with View they go on
@@ -215,8 +230,11 @@ func (s *Session) joined() {
 func (s *Session) saved(state, why string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.toSaved = &[2]string{state, why}
-	s.send()
+	// "saved" after a "waiting" that never went out is told all the same: it is of more than the last one.
+	if now := [2]string{state, why}; now != s.saidSaved || s.toSaved != nil {
+		s.toSaved = &now
+		s.send()
+	}
 }
 
 func (s *Session) taken(n int64, refused []refusal) {
@@ -251,6 +269,49 @@ func (s *Session) changed(ids []string, settings bool) {
 			s.toElements[id] = true
 		}
 		s.toSettings = s.toSettings || settings
+	}
+	s.send()
+}
+
+// untold says whether the person is still to be told of a change to an element.
+func (s *Session) untold(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.toElements[id]
+}
+
+func (s *Session) lacks(image string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.toLack) < maxWants && !slices.Contains(s.toLack, image) {
+		s.toLack = append(s.toLack, image)
+	}
+	s.send()
+}
+
+func (s *Session) peopleChanged() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.toPeople = true
+	s.send()
+}
+
+func (s *Session) pointed(who *Session, selected bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.toPointers[who] = s.toPointers[who] || selected
+	s.send()
+}
+
+// got notes that the browser has the last message of a type that waits for it.
+func (s *Session) got(what string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch what {
+	case "change":
+		s.behindOn = false
+	case "pointers":
+		s.behindPointing = false
 	}
 	s.send()
 }
@@ -308,7 +369,12 @@ func (s *Session) next() *outgoing {
 	case r.d == nil:
 		return closed(Restarting)
 	case s.toOpen:
-		s.toOpen, s.toMay = false, false
+		s.toOpen, s.toMay, s.behindOn = false, false, true
+		for other := range r.members {
+			if other != s && (other.at != nil || len(other.selected) > 0) {
+				s.toPointers[other] = true
+			}
+		}
 		elements := make([]*element, 0, len(r.d.elements))
 		for _, e := range r.d.elements {
 			elements = append(elements, e)
@@ -320,7 +386,7 @@ func (s *Session) next() *outgoing {
 		}
 		state, why := r.state()
 		s.toSaved = &[2]string{state, why}
-		return writeElements(map[string]any{"type": "open", "may": mayName(s.may), "name": s.person.Name, "images": images,
+		return writeElements(map[string]any{"type": "open", "may": mayName(s.may), "name": s.person.File, "images": images,
 			"limits": map[string]int64{"message": int64(s.rooms.lim.Message), "image": s.rooms.lim.Image}}, elements, append([]field(nil), r.d.settings...))
 	case s.toMay:
 		s.toMay = false
@@ -333,14 +399,22 @@ func (s *Session) next() *outgoing {
 		out := small(map[string]any{"type": "image", "why": s.toAnswers[0]})
 		s.toAnswers = s.toAnswers[1:]
 		return out
-	case len(s.toElements) > 0 || s.toSettings:
+	case len(s.toLack) > 0:
+		out := small(map[string]any{"type": "want", "images": s.toLack})
+		s.toLack = nil
+		return out
+	case s.toPeople:
+		s.toPeople = false
+		return small(map[string]any{"type": "people", "you": s.number, "people": r.people()})
+	case !s.behindOn && (len(s.toElements) > 0 || s.toSettings):
+		s.behindOn = true
 		elements := make([]*element, 0, len(s.toElements))
 		for id := range s.toElements {
 			if e := r.d.elements[id]; e != nil {
 				elements = append(elements, e)
 			}
 		}
-		clear(s.toElements)
+		s.toElements = map[string]bool{} // not cleared: it would keep the room it took once
 		inOrder(elements)
 		var settings []field
 		if s.toSettings {
@@ -350,8 +424,25 @@ func (s *Session) next() *outgoing {
 		return writeElements(map[string]any{"type": "change"}, elements, settings)
 	case s.toSaved != nil:
 		out := small(map[string]any{"type": "save", "state": s.toSaved[0], "why": s.toSaved[1]})
-		s.toSaved = nil
+		s.saidSaved, s.toSaved = *s.toSaved, nil
 		return out
+	case !s.behindPointing && len(s.toPointers) > 0:
+		out := []pointerOut{}
+		for other, selected := range s.toPointers {
+			if _, there := r.members[other]; there {
+				p := pointerOut{ID: other.number, pointer: other.at}
+				if selected { // the slice is never written to again, only replaced
+					ids := other.selected
+					p.Selected = &ids
+				}
+				out = append(out, p)
+			}
+		}
+		clear(s.toPointers)
+		if len(out) > 0 {
+			s.behindPointing = true
+			return small(map[string]any{"type": "pointers", "pointers": out})
+		}
 	}
 	for len(s.toImages) > 0 {
 		img := r.d.images[s.toImages[0]]
@@ -468,6 +559,10 @@ func (s *Session) takeText(in io.Reader) error {
 		s.room.change(s, m)
 	case "want":
 		s.want(m.images)
+	case "got":
+		s.got(m.of)
+	case "pointer":
+		s.room.point(s, m)
 	}
 	return nil
 }

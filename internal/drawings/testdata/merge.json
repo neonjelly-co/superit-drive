@@ -1,0 +1,47 @@
+{
+  "about": "How two copies of a drawing are put together: the Drive's room (merge_test.go) and Excalidraw (web/src/drawings/merge.test.ts) must come to the same. An element is [id, index, version, versionNonce, isDeleted, x].",
+  "cases": [
+    {
+      "name": "the higher version stands, whichever nonce",
+      "here": [["a", "a0", 3, 500, false, 1], ["b", "a1", 7, 5, false, 1]],
+      "comes": [["a", "a0", 4, 900, false, 2], ["b", "a1", 6, 1, false, 2]],
+      "stays": [["a", "a0", 4, 900, false, 2], ["b", "a1", 7, 5, false, 1]]
+    },
+    {
+      "name": "of the same version the lower nonce stands",
+      "here": [["a", "a0", 3, 500, false, 1], ["b", "a1", 3, 500, false, 1]],
+      "comes": [["a", "a0", 3, 499, false, 2], ["b", "a1", 3, 501, false, 2]],
+      "stays": [["a", "a0", 3, 499, false, 2], ["b", "a1", 3, 500, false, 1]]
+    },
+    {
+      "name": "the same copy again changes nothing",
+      "here": [["a", "a0", 3, 500, false, 1]],
+      "comes": [["a", "a0", 3, 500, false, 1]],
+      "stays": [["a", "a0", 3, 500, false, 1]]
+    },
+    {
+      "name": "what only one side has stays, in its place",
+      "here": [["a", "a0", 1, 1, false, 1], ["c", "a2", 1, 1, false, 1]],
+      "comes": [["b", "a1", 1, 1, false, 2], ["ab", "a0V", 1, 1, false, 2], ["z", "b00", 1, 1, false, 2], ["first", "Zz", 1, 1, false, 2]],
+      "stays": [["first", "Zz", 1, 1, false, 2], ["a", "a0", 1, 1, false, 1], ["ab", "a0V", 1, 1, false, 2], ["b", "a1", 1, 1, false, 2], ["c", "a2", 1, 1, false, 1], ["z", "b00", 1, 1, false, 2]]
+    },
+    {
+      "name": "a deleted element is a version like any other",
+      "here": [["a", "a0", 3, 5, false, 1], ["b", "a1", 5, 5, false, 1], ["c", "a2", 4, 5, true, 1], ["d", "a3", 4, 5, true, 1]],
+      "comes": [["a", "a0", 4, 5, true, 2], ["b", "a1", 4, 5, true, 2], ["c", "a2", 5, 5, false, 2], ["d", "a3", 3, 5, false, 2]],
+      "stays": [["a", "a0", 4, 5, true, 2], ["b", "a1", 5, 5, false, 1], ["c", "a2", 5, 5, false, 2], ["d", "a3", 4, 5, true, 1]]
+    },
+    {
+      "name": "a shape moved to the front, and one moved meanwhile",
+      "here": [["a", "a0", 1, 1, false, 1], ["b", "a1", 2, 1, false, 1], ["c", "a2", 1, 1, false, 1]],
+      "comes": [["a", "a3", 2, 7, false, 1]],
+      "stays": [["b", "a1", 2, 1, false, 1], ["c", "a2", 1, 1, false, 1], ["a", "a3", 2, 7, false, 1]]
+    },
+    {
+      "name": "two shapes that change places",
+      "here": [["a", "a0", 1, 1, false, 1], ["b", "a1", 1, 1, false, 1]],
+      "comes": [["a", "a1", 2, 1, false, 1], ["b", "a0", 2, 1, false, 1]],
+      "stays": [["b", "a0", 2, 1, false, 1], ["a", "a1", 2, 1, false, 1]]
+    }
+  ]
+}
