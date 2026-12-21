@@ -644,8 +644,8 @@ func TestTheSendPagesPolicyAllowsOnlyItsOwnScript(t *testing.T) {
 	} {
 		rec := httptest.NewRecorder()
 		s.renderVisitor(rec, httptest.NewRequest(http.MethodGet, "/s/token", nil), http.StatusOK, v)
-		if strings.Contains(rec.Body.String(), "<script") || rec.Header().Get("Content-Security-Policy") != "" {
-			t.Fatalf("%s has a script, or a policy of its own: %q", what, rec.Header().Get("Content-Security-Policy"))
+		if strings.Contains(rec.Body.String(), "<script") || rec.Header().Get("Content-Security-Policy") != visitorPolicy {
+			t.Fatalf("%s has a script, or another policy than the visitors': %q", what, rec.Header().Get("Content-Security-Policy"))
 		}
 	}
 }

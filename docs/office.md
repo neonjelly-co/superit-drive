@@ -68,8 +68,8 @@ With that setting empty, or `DRIVE_OUTSIDE_EDITORS` off, nothing of it is there:
 
 **What they can do.** It is the same on a phone, where the editor has a screen of its own for small windows.
 
-- **A guest** has Open for the files the editor takes, wherever they see them, and changes them there if they are an editor
-  of the file. Where they may upload, they also have New (Document, Spreadsheet, Presentation). A new file is an upload of
+- **A guest** opens the files the editor takes by their names, wherever they see them, and changes them there if they are
+  an editor of the file. Where they may upload, they also have New (Document, Spreadsheet, Presentation). A new file is an upload of
   theirs like any other: the same names and limits, labelled with their address, and counted as a use of their invitation.
   The blank files are at `/s/guest/templates/`, for a guest who is signed in.
 - **A visitor with a view link** has Open beside Download, for a file at any depth in the linked folder. They read, search,
@@ -102,7 +102,8 @@ The last two carry no token in the editor's own page, so the open connection sta
 
 **What is passed on.** Only the paths above, with the query names the editor's page uses, each once. The path, the query and the
 headers sent to the editor are made anew, with no cookie, no `Drive-Secret`, `Remote-*` or `X-Forwarded-*`, and the
-members' address of the editor as `Host`. Converting, the console, figures, settings, signing and anything unknown are
+members' address of the editor as `Host`. In the page and in its lists of languages, the addresses of the
+editor's files are put under the ticket. Converting, the console, figures, settings, signing and anything unknown are
 answered 404.
 
 **The messages on the connection** are read, and passed on from a list, by their first word (`internal/office/messages.go`).

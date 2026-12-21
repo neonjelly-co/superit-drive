@@ -283,11 +283,13 @@ func (s *Server) visitorPage(w http.ResponseWriter, r *http.Request, c call) {
 }
 
 // sharer says who shared what a link is on, as a visitor reads it in the language l: the display name of the member who
-// made it, and never their email address or user id. Without a name (they have none, or have left the project), the
-// project's.
+// made it, and never their email address or user id. Without a name to show (ownName), or when they have left the
+// project, the project's.
 func (s *Server) sharer(l index.Link, in text.Lang) string {
-	if m, ok := s.members.Current().Lookup(l.MadeBy); ok && strings.TrimSpace(m.DisplayName) != "" {
-		return sharedBy.In(in, strings.TrimSpace(m.DisplayName))
+	if m, ok := s.members.Current().Lookup(l.MadeBy); ok {
+		if name, ok := ownName(m); ok {
+			return sharedBy.In(in, name)
+		}
 	}
 	return sharedFrom.In(in, s.project)
 }
@@ -361,6 +363,8 @@ func (s *Server) renderVisitor(w http.ResponseWriter, r *http.Request, status in
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
 	h.Set("Content-Language", l.Code())
+	// Its own, whatever the route's is: this page also says why an editor's page was refused.
+	h.Set("Content-Security-Policy", visitorPolicy)
 	if v.Send && !v.Full {
 		h.Set("Content-Security-Policy", s.sendPolicy)
 	}

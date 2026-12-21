@@ -458,8 +458,10 @@ func (s *Server) guestSharedWithMe(w http.ResponseWriter, r *http.Request, c cal
 		for _, g := range sh.grants {
 			if g.Item == sh.item.ID && g.Guest == c.guest.ID {
 				e.Shared = g.Given
-				if m, ok := s.members.Current().Lookup(g.By); ok && strings.TrimSpace(m.DisplayName) != "" {
-					e.SharedBy = strings.TrimSpace(m.DisplayName)
+				if m, ok := s.members.Current().Lookup(g.By); ok {
+					if name, ok := ownName(m); ok {
+						e.SharedBy = name
+					}
 				}
 				if !g.Ends.IsZero() {
 					ends := g.Ends
