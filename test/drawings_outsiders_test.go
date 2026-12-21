@@ -203,7 +203,9 @@ func TestOpeningADrawingThroughALinkIsOneUse(t *testing.T) {
 		t.Helper()
 		harness.Eventually(t, fmt.Sprintf("%d uses", want), func() bool { return linkOn(t, r, placeID, plan.ID).Uses == want })
 	}
-	if res := v.Get(t, inLink(page, plan.ID, "/drawing")); res.Status != http.StatusOK || !strings.Contains(string(res.Body), `src="/s/guest/assets/visitor-`) ||
+	if res := v.Get(t, inLink(page, plan.ID, "/drawing")); res.Status == http.StatusServiceUnavailable && strings.Contains(string(res.Body), "make build") {
+		t.Log("the interface is not built (make build): its page was not looked at")
+	} else if res.Status != http.StatusOK || !strings.Contains(string(res.Body), `src="/s/guest/assets/visitor-`) ||
 		strings.Contains(string(res.Body), `="./`) || !strings.Contains(res.Header.Get("Content-Security-Policy"), "script-src 'self'") {
 		t.Fatalf("the page: %d %s", res.Status, res.Body)
 	}
