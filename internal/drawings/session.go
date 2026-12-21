@@ -533,7 +533,13 @@ func (s *Session) read(ctx context.Context) {
 			s.end(BadMessage)
 			return
 		}
-		if _, err := io.Copy(io.Discard, in); err != nil {
+		// Whatever is left of it, which is mostly nothing.
+		if n, err := in.Read(make([]byte, 1)); n > 0 || err == nil {
+			_, err = io.Copy(io.Discard, in)
+			if err != nil {
+				return
+			}
+		} else if err != io.EOF {
 			return
 		}
 		if !p.wait(ctx, in.n) {

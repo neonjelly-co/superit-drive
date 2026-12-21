@@ -1,9 +1,11 @@
 package server
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -86,7 +88,7 @@ func (s *Server) openDrawing(w http.ResponseWriter, r *http.Request, c call) {
 	}
 	// guard saw that it comes from the Drive's own page (fromOwnPage): what the library would compare the Origin with
 	// is the Host, which a proxy may change. Messages go as they are: compressing them takes memory for each connection.
-	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true, CompressionMode: websocket.CompressionDisabled})
+	ws, err := websocket.Accept(narrow{w}, r, &websocket.AcceptOptions{InsecureSkipVerify: true, CompressionMode: websocket.CompressionDisabled})
 	if err != nil {
 		return // it was answered
 	}
@@ -215,6 +217,22 @@ type slotted struct {
 func (s *slotted) Close() error {
 	defer s.release()
 	return s.ReadCloser.Close()
+}
+
+// narrow is an answer whose connection gets small network buffers when it is taken over. A transfer needs large ones
+// (transfers.SocketBuffer), but there are only few of those at once. And what waits in a buffer for a slow line cannot
+// be left out any more when there is something newer.
+type narrow struct{ http.ResponseWriter }
+
+const narrowBuffer = 32 << 10
+
+func (n narrow) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	conn, rw, err := http.NewResponseController(n.ResponseWriter).Hijack()
+	if tc, ok := conn.(*net.TCPConn); ok {
+		_ = tc.SetReadBuffer(narrowBuffer)
+		_ = tc.SetWriteBuffer(narrowBuffer)
+	}
+	return conn, rw, err
 }
 
 // socket is a WebSocket as a room's session uses it.

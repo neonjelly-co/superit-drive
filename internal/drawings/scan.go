@@ -47,6 +47,11 @@ type scanner struct{ r *bufio.Reader }
 
 func newScanner(r io.Reader) *scanner { return &scanner{bufio.NewReaderSize(r, 16<<10)} }
 
+// scanText reads JSON that is in memory already. Most of it is short, and comes many times a second.
+func scanText(b []byte) *scanner {
+	return &scanner{bufio.NewReaderSize(bytes.NewReader(b), min(len(b), 4<<10))}
+}
+
 // ended is the error for a read that failed in the middle of a value: the text ended too soon, or its source failed.
 func ended(err error) error {
 	if err == io.EOF {

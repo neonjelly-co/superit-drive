@@ -237,7 +237,7 @@ func runs(link string) bool {
 func with(raw []byte, key string, value []byte) ([]byte, error) {
 	var b bytes.Buffer
 	b.Grow(len(raw) + len(key) + len(value) + 4)
-	s := newScanner(bytes.NewReader(raw))
+	s := scanText(raw)
 	found := false
 	sep := byte('{')
 	put := func(k string) {

@@ -2,11 +2,11 @@ package drawings
 
 import (
 	"bufio"
-	"bytes"
 	"encoding/json"
 	"io"
 	"math"
 	"regexp"
+	"sync"
 )
 
 // What goes over the connection. A text message is one JSON object with a "type"; a binary message is one image, as
@@ -145,7 +145,7 @@ func readMessage(b []byte) (*fromBrowser, error) {
 	m := &fromBrowser{}
 	var x, y *float64
 	at := pointer{Tool: "pointer"}
-	s := newScanner(bytes.NewReader(b))
+	s := scanText(b)
 	word := func(to any) error {
 		raw, err := s.raw(maxKey)
 		if err != nil {
@@ -269,6 +269,9 @@ func small(v any) *outgoing {
 	}}
 }
 
+// writers are used again: with many people one is needed all the time.
+var writers = sync.Pool{New: func() any { return bufio.NewWriterSize(nil, 16<<10) }}
+
 // writeElements writes the end of a message: elements and settings, after the fields in front (an object left open).
 // It is written piece by piece: a drawing is not put together in memory for everyone who opens it.
 func writeElements(front any, elements []*element, settings []field) *outgoing {
@@ -277,7 +280,9 @@ func writeElements(front any, elements []*element, settings []field) *outgoing {
 		if err != nil {
 			return err
 		}
-		w := bufio.NewWriterSize(to, 16<<10)
+		w := writers.Get().(*bufio.Writer)
+		w.Reset(to)
+		defer func() { w.Reset(nil); writers.Put(w) }()
 		_, _ = w.Write(b[:len(b)-1]) // the writer keeps its first error, for Flush
 		_, _ = w.WriteString(`,"elements":[`)
 		for i, e := range elements {
