@@ -117,6 +117,9 @@ word count on a phone) does nothing for them.
 
 **Limits.** At most 5 files are open in the editor for all outsiders together, 2 for each guest and 2 for each link.
 Members are not counted, and open files whatever the outsiders do. A file above 20 MB is not opened for an outsider.
+Whoever is over a limit is told so on the page, with the download. When others took the last place between the page and
+its connection (people who came through one link at the same moment), the editor is told that the session is over, and
+the page loads again to say why. A connection that comes back later, after it was lost, waits for a place instead.
 
 **When access ends** (the link or the invitation removed or over, sharing outside switched off, the file in the trash, the
 guest signed out everywhere), the connection is closed at once and the page says so. What the editor had not saved is
@@ -138,7 +141,8 @@ directly while it was open.
 ## New files
 
 Where a member may upload, the sidebar offers Document, Spreadsheet and Presentation. Each is a blank file of that
-kind, uploaded like any other file, and then opened in the editor. A name already there keeps both.
+kind (an empty A4 page, a sheet named Sheet1, one widescreen slide), uploaded like any other file, and then opened in the
+editor. A name already there keeps both.
 
 ## Renaming
 

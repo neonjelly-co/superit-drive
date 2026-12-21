@@ -829,8 +829,28 @@ func TestHowManyOutsidersHaveFilesOpen(t *testing.T) {
 	guest, link := g.opened(anna, g.offer), g.opened(visitor, g.offer)
 	open := []*socketAt{g.connects(guest), g.connects(guest)}
 	says(g.tryOffice(anna, g.minutes), "two documents open")
-	if _, code, _ := g.dial(guest.socket()); code != 503 {
-		t.Errorf("a third connection of the guest: %d", code)
+	// The page was made while there was room: it is told that its session is over, loads again, and then says why.
+	told := func(who string, at editorAt) {
+		t.Helper()
+		page, code, _ := g.dial(at.socket())
+		if code != http.StatusSwitchingProtocols {
+			t.Fatalf("%s is answered %d", who, code)
+		}
+		defer page.c.Close() // as a browser does once it was told
+		page.say("load url=" + at.src)
+		_, first, err := readMessage(page.r)
+		g.must(err)
+		if then, _, err := readMessage(page.r); first != "close: ownertermination" || then != 8 || err != nil {
+			t.Errorf("%s hears %q, then %d %v", who, first, then, err)
+		}
+	}
+	told("a third connection of the guest", guest)
+	// One whose page is older had a connection, and lost it: it tries again by itself until there is room.
+	before := guest
+	before.token = g.signed(office.Claims{Kind: office.Guest, ID: g.guest.ID, Opening: office.NewOpening(), ItemID: g.offer.ID,
+		Expires: time.Now().Add(office.TokenLifetime - 2*officeJustOpened)})
+	if _, code, _ := g.dial(before.socket()); code != 503 {
+		t.Errorf("a connection that comes back when it is full: %d", code)
 	}
 	g.connects(link)
 	g.connects(link)
@@ -852,11 +872,9 @@ func TestHowManyOutsidersHaveFilesOpen(t *testing.T) {
 	ticket, err := office.Ticket(g.s.ticketKey, office.Link, l.ID, time.Now())
 	g.must(err)
 	second := editorAt{base: OfficePrefix + "/" + ticket, src: wopiSrc(g.s.office.WOPI, g.place.ID, g.minutes.ID),
-		token: g.signed(office.Claims{Kind: office.Link, ID: l.ID, Opening: office.NewOpening(), ItemID: g.minutes.ID})}
+		token: g.signed(office.Claims{Kind: office.Link, ID: l.ID, Opening: office.NewOpening(), ItemID: g.minutes.ID, Expires: time.Now().Add(office.TokenLifetime)})}
 	g.connects(second)
-	if _, code, _ := g.dial(second.socket()); code != 503 {
-		t.Errorf("a sixth connection: %d", code)
-	}
+	told("a sixth connection", second)
 	g.answered("a member, with outsiders at their limit", wopiPut, g.offer, g.opensOffice(bence, g.offer).AccessToken, 200)
 	open[0].c.Close()
 	g.hears("(gone)")

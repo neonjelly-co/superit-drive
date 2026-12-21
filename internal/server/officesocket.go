@@ -3,6 +3,8 @@ package server
 import (
 	"bufio"
 	"context"
+	"crypto/sha1"
+	"encoding/base64"
 	"errors"
 	"io"
 	"net"
@@ -23,6 +25,10 @@ const (
 	officeStall = 30 * time.Second
 	// officeFarewell is how long a session that has ended may take to finish the message on its way, and again to be told.
 	officeFarewell = time.Second
+	// officeJustOpened is how long after its page was made a connection is taken for that page's first.
+	officeJustOpened = time.Minute
+	// officeTold is how long a page that is told there is no room may take to hear it.
+	officeTold = 5 * time.Second
 )
 
 // connectOffice passes on the connection between the editor's page and the editor, for as long as the person may open the
@@ -37,6 +43,11 @@ func (s *Server) connectOffice(w http.ResponseWriter, r *http.Request, a officeA
 	if err != nil {
 		switch {
 		case errors.Is(err, sessions.ErrGuestFull), errors.Is(err, sessions.ErrLinkFull), errors.Is(err, sessions.ErrFull):
+			// There was room as the page was made (officeHasRoom), and others took it. The page asks again by itself, which is
+			// right for one that lost its connection; a new one would only say that the server is not set up right.
+			if time.Until(a.claims.Expires) > office.TokenLifetime-officeJustOpened && tellNoRoom(w, r) {
+				return
+			}
 			w.Header().Set("Retry-After", "10")
 			w.WriteHeader(http.StatusServiceUnavailable)
 		case errors.Is(err, sessions.ErrNoAccess):
@@ -109,6 +120,30 @@ func (s *Server) connectOffice(w http.ResponseWriter, r *http.Request, a officeA
 	_ = office.ToPage(pageWriter{page}, bufio.NewReaderSize(editor, 4<<10), from, to, o.turn)
 	o.end()
 	<-done
+}
+
+// tellNoRoom answers a connection only to say that the session is over, so that the page around the editor loads again and
+// says why the file does not open. It reports whether the request was answered.
+func tellNoRoom(w http.ResponseWriter, r *http.Request) bool {
+	key := r.Header.Values("Sec-Websocket-Key")
+	if len(key) != 1 || r.Header.Get("Sec-Websocket-Version") != "13" {
+		return false
+	}
+	page, buffered, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		return false
+	}
+	defer page.Close()
+	_ = page.SetDeadline(time.Now().Add(officeTold))
+	accept := sha1.Sum([]byte(key[0] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")) // as RFC 6455 has it
+	if _, err := io.WriteString(page, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "+
+		base64.StdEncoding.EncodeToString(accept[:])+"\r\n\r\n"+string(office.SessionOver())); err != nil {
+		return true
+	}
+	// What the page sends meanwhile is read, and dropped: a connection closed with something unread in it may lose what was
+	// said last.
+	_, _ = io.Copy(io.Discard, buffered)
+	return true
 }
 
 // officeMay is what the person of a token may do with its file now, and until when at most: a session does not outlast the
