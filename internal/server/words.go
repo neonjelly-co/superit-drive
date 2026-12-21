@@ -235,11 +235,10 @@ var (
 	signInFirst = text.M("Sign in to see this.", "Jelentkezz be, hogy ezt lásd.")
 )
 
-// People in a document that several have open, as all of them see each other (shownName).
+// Who comes from outside, behind their name in a document that several have open (shownName).
 var (
-	memberShown  = text.M("Member", "Tag")
-	guestShown   = text.M("Guest", "Vendég")
-	visitorShown = text.M("Visitor through a link", "Látogató linken keresztül")
+	guestShown   = text.M("%s (guest)", "%s (vendég)")
+	visitorShown = text.M("%s (visitor)", "%s (látogató)")
 )
 
 // Why the editor does not open a file for a guest or a visitor (officepages.go, officeproxy.go).

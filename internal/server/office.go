@@ -153,9 +153,9 @@ func (s *Server) officeOpen(w http.ResponseWriter, r *http.Request, c call) (o o
 	claims := office.Claims{Lang: text.Of(r), PlaceID: c.place.ID, ItemID: c.item.ID, Expires: o.expires}
 	switch {
 	case c.link != nil:
-		claims.Kind, claims.ID = office.Link, c.link.ID
+		claims.Kind, claims.ID, claims.Opening = office.Link, c.link.ID, office.NewOpening()
 	case c.guest != nil:
-		claims.Kind, claims.ID = office.Guest, c.guest.ID
+		claims.Kind, claims.ID, claims.Opening = office.Guest, c.guest.ID, office.NewOpening()
 	default:
 		claims.Kind, claims.UserID = office.Member, c.member.UserID
 	}
@@ -235,8 +235,9 @@ func (a wopiAsk) of(c call) access.Action {
 // A wopiOpened file is one the editor asked for, after the token, the person and the access were checked again.
 type wopiOpened struct {
 	call
-	// lang is the language to answer the person in.
-	lang text.Lang
+	// lang is the language to answer the person in, and opening what their token says of this opening (office.Claims).
+	lang    text.Lang
+	opening string
 	// again decides once more, on everything read again: for a call that waited, or took a while, since.
 	again func(context.Context) (call, error)
 }
@@ -249,7 +250,7 @@ func (s *Server) wopiOpen(w http.ResponseWriter, r *http.Request, ask wopiAsk) (
 		w.WriteHeader(http.StatusUnauthorized)
 		return wopiOpened{}, false
 	}
-	o := wopiOpened{lang: claims.Lang, again: func(ctx context.Context) (call, error) { return s.wopiDecide(ctx, claims, ask) }}
+	o := wopiOpened{lang: claims.Lang, opening: claims.Opening, again: func(ctx context.Context) (call, error) { return s.wopiDecide(ctx, claims, ask) }}
 	if o.call, err = o.again(r.Context()); err != nil {
 		s.wopiFail(w, r, err)
 		return wopiOpened{}, false
@@ -328,12 +329,12 @@ func (s *Server) officeTakesOutsiders() bool {
 
 // editorName is who the call is for, as the editor shows them to everyone who has the file open (shownName), and the id
 // that tells them from one another there. The editor tells the ids of all to all of them, so it is a made-up one
-// (office.PersonID), a member's too. Everyone who came with one link has the one id.
+// (office.PersonID), a member's too. Whoever came with a link is someone else each time they open a file.
 func (s *Server) editorName(o wopiOpened) (id, name string) {
-	name = shownName(o.call, o.lang)
+	name = s.shownName(o.call, o.opening, o.lang)
 	switch {
 	case o.link != nil:
-		return office.PersonID(s.personKey, office.Link, strconv.FormatInt(o.link.ID, 10)), name
+		return office.PersonID(s.personKey, office.Link, strconv.FormatInt(o.link.ID, 10)+"|"+o.opening), name
 	case o.guest != nil:
 		return office.PersonID(s.personKey, office.Guest, strconv.FormatInt(o.guest.ID, 10)), name
 	}

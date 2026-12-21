@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/neonjelly-co/superit-drive/internal/index"
 	"github.com/neonjelly-co/superit-drive/internal/members"
+	"github.com/neonjelly-co/superit-drive/internal/nickname"
 	"github.com/neonjelly-co/superit-drive/internal/office"
 	"github.com/neonjelly-co/superit-drive/internal/text"
 	"github.com/neonjelly-co/superit-drive/internal/transfers"
@@ -260,7 +262,7 @@ func TestWhatEachPersonMayDoInOffice(t *testing.T) {
 			if rec := w.tryOffice(visitor, w.offer); rec.Code != http.StatusNotFound {
 				w.t.Errorf("an upload-only link opened a file: %d", rec.Code)
 			}
-			return w.signed(office.Claims{Kind: office.Link, ID: w.link.ID, ItemID: w.offer.ID})
+			return w.signed(office.Claims{Kind: office.Link, ID: w.link.ID, Opening: office.NewOpening(), ItemID: w.offer.ID})
 		}},
 		{name: "nobody", reads: unknown, saves: unknown, renames: unknown, token: func(*officeWorld) string { return "" }},
 	} {
@@ -420,7 +422,7 @@ func TestAnOutsidersTokenIsWorthTheirAccessNow(t *testing.T) {
 			}
 			tokens := map[string]string{
 				"the guest":   w.opensOffice(anna, w.offer).AccessToken,
-				"the visitor": w.signed(office.Claims{Kind: office.Link, ID: w.link.ID, ItemID: w.offer.ID}),
+				"the visitor": w.signed(office.Claims{Kind: office.Link, ID: w.link.ID, Opening: office.NewOpening(), ItemID: w.offer.ID}),
 			}
 			w.answered("before, the guest", wopiPut, w.offer, tokens["the guest"], 200)
 			w.answered("before, the visitor", wopiGet, w.offer, tokens["the visitor"], 200)
@@ -467,7 +469,7 @@ func TestATokenOpensNothingOutsideWhatWasShared(t *testing.T) {
 		who := string(kind)
 		for _, op := range []wopiOp{wopiInfo, wopiGet, wopiPut, wopiNaming} {
 			// Its token, used for another file: also one it may open.
-			token := w.signed(office.Claims{Kind: kind, ID: id, ItemID: w.offer.ID})
+			token := w.signed(office.Claims{Kind: kind, ID: id, Opening: office.NewOpening(), ItemID: w.offer.ID})
 			w.answered(who+", with another file's token", op, w.minutes, token, 401)
 			w.answered(who+", with another file's token", op, w.private, token, 401)
 			for _, at := range []string{"0-0", "x", "-1-2", fmt.Sprint(w.offer.ID), fmt.Sprintf("%d-%d", other.ID, w.offer.ID), fmt.Sprintf("%d-%d-1", w.place.ID, w.offer.ID)} {
@@ -477,9 +479,9 @@ func TestATokenOpensNothingOutsideWhatWasShared(t *testing.T) {
 			}
 			// A token for that file, signed with the right key.
 			for _, it := range []index.Item{w.private, w.folder} {
-				w.answered(who, op, it, w.signed(office.Claims{Kind: kind, ID: id, ItemID: it.ID}), 404)
+				w.answered(who, op, it, w.signed(office.Claims{Kind: kind, ID: id, Opening: office.NewOpening(), ItemID: it.ID}), 404)
 			}
-			elsewhere := w.signed(office.Claims{Kind: kind, ID: id, PlaceID: other.ID, ItemID: w.offer.ID})
+			elsewhere := w.signed(office.Claims{Kind: kind, ID: id, Opening: office.NewOpening(), PlaceID: other.ID, ItemID: w.offer.ID})
 			if rec := w.sends(op, wopiPath(other.ID, w.offer.ID), w.offer, elsewhere, strings.NewReader("changed")); rec.Code != 404 {
 				t.Errorf("%s: %s of the file in another place is answered %d", who, op.name, rec.Code)
 			}
@@ -521,12 +523,12 @@ func TestForgedTokens(t *testing.T) {
 	refused("a visitor's token made a guest's", asGuest+"."+signature(link), 401)
 	refused("a token without a signature", words(link), 401)
 	refused("a token with an empty signature", words(link)+".", 401)
-	otherKey, err := office.Issue(office.Key("another-secret-another-secret-0000"), office.Claims{Kind: office.Guest, ID: w.guest.ID,
+	otherKey, err := office.Issue(office.Key("another-secret-another-secret-0000"), office.Claims{Kind: office.Guest, ID: w.guest.ID, Opening: office.NewOpening(),
 		PlaceID: w.place.ID, ItemID: w.offer.ID, Expires: time.Now().Add(time.Hour)})
 	w.must(err)
 	refused("a token of another Drive's", otherKey, 401)
-	refused("a guest's token that has ended", w.signed(office.Claims{Kind: office.Guest, ID: w.guest.ID, ItemID: w.offer.ID, Expires: time.Now()}), 401)
-	refused("a visitor's token that has ended", w.signed(office.Claims{Kind: office.Link, ID: w.link.ID, ItemID: w.offer.ID, Expires: time.Now()}), 401)
+	refused("a guest's token that has ended", w.signed(office.Claims{Kind: office.Guest, ID: w.guest.ID, Opening: office.NewOpening(), ItemID: w.offer.ID, Expires: time.Now()}), 401)
+	refused("a visitor's token that has ended", w.signed(office.Claims{Kind: office.Link, ID: w.link.ID, Opening: office.NewOpening(), ItemID: w.offer.ID, Expires: time.Now()}), 401)
 	refused("the link's own secret", w.token, 401)
 	refused("the guest's own session", w.session, 401)
 
@@ -557,7 +559,7 @@ func TestForgedTokens(t *testing.T) {
 	w.must(w.x.RemoveLink(ctx, w.place.ID, w.folder.ID))
 	refused("the link, removed", link, 404)
 	refused("the guest, invited again as another", guest, 404)
-	w.answered("the guest as they are now", wopiPut, w.offer, w.signed(office.Claims{Kind: office.Guest, ID: again.ID, ItemID: w.offer.ID}), 200)
+	w.answered("the guest as they are now", wopiPut, w.offer, w.signed(office.Claims{Kind: office.Guest, ID: again.ID, Opening: office.NewOpening(), ItemID: w.offer.ID}), 200)
 }
 
 // flipped is s with its first character another one.
@@ -640,6 +642,8 @@ func TestNamesInTheEditor(t *testing.T) {
 		w.must(err)
 		return strings.Replace(benceToo, `"Bence"`, string(b), 1)
 	}
+	made := func(who string, in text.Lang) string { return nickname.For(nameKey(secret), who, in) }
+	guest := "guest|" + strconv.FormatInt(w.guest.ID, 10)
 	ids := map[string]asker{}
 	for _, c := range []struct {
 		who          asker
@@ -649,14 +653,12 @@ func TestNamesInTheEditor(t *testing.T) {
 		{bence, "Bence", "en", "Bence"},
 		{bence, " Bence Kiss ", "hu", "Bence Kiss"},
 		{bence, "Bence @ sales", "en", "Bence @ sales"},
-		{bence, "bence@example.com", "en", "Member"},
-		{bence, "other@example.org", "hu", "Tag"},
-		{bence, "Bence <bence@example.com>", "en", "Member"},
-		{bence, "Bence (bence@example.com)", "en", "Member"},
-		{anna, "", "en", "Guest"},
-		{anna, "", "hu-HU,hu;q=0.9,en;q=0.5", "Vendég"},
-		{visitor, "", "en", "Visitor through a link"},
-		{visitor, "", "hu", "Látogató linken keresztül"},
+		{bence, "bence@example.com", "en", made("member|u-bence", text.English)},
+		{bence, "other@example.org", "hu", made("member|u-bence", text.Hungarian)},
+		{bence, "Bence <bence@example.com>", "en", made("member|u-bence", text.English)},
+		{bence, "Bence (bence@example.com)", "en", made("member|u-bence", text.English)},
+		{anna, "", "en", made(guest, text.English) + " (guest)"},
+		{anna, "", "hu-HU,hu;q=0.9,en;q=0.5", made(guest, text.Hungarian) + " (vendég)"},
 	} {
 		if c.who == bence {
 			w.setMembers(everybody + named(c.member))
@@ -685,8 +687,8 @@ func TestNamesInTheEditor(t *testing.T) {
 		}
 		ids[id] = c.who
 	}
-	if len(ids) != 3 { // the same person, the same id, whatever they are called
-		t.Errorf("three people have %d ids", len(ids))
+	if len(ids) != 2 { // the same person, the same id, whatever they are called
+		t.Errorf("two people have %d ids", len(ids))
 	}
 	// The owner's id, for a member, is the one they have themselves when they open the file.
 	var owner, asked struct{ UserID, OwnerID string }
@@ -707,19 +709,61 @@ func TestNamesInTheEditor(t *testing.T) {
 	w.answered("a name that turns the text", op, w.offer, w.opensOffice(anna, w.offer).AccessToken, http.StatusPreconditionRequired)
 }
 
+// A guest is the same person in every document. Two people who came with one link are two, and each stays the same for as
+// long as they have the document open: the editor asks again and again, with one token.
+func TestWhoOutsidersAreInOffice(t *testing.T) {
+	w := newOfficeWorld(t)
+	type shown struct{ UserId, UserFriendlyName string }
+	ask := func(it index.Item, token string) (p shown) {
+		t.Helper()
+		rec := w.answered("a file", wopiInfo, it, token, 200)
+		w.must(json.Unmarshal(rec.Body.Bytes(), &p))
+		for _, private := range []string{w.token, "link|", "guest|", "example"} {
+			if strings.Contains(p.UserId+p.UserFriendlyName, private) {
+				t.Errorf("shown as %+v", p)
+			}
+		}
+		return p
+	}
+	if a, b := ask(w.offer, w.opensOffice(anna, w.offer).AccessToken), ask(w.minutes, w.opensOffice(anna, w.minutes).AccessToken); a != b {
+		t.Errorf("a guest is %+v in one document and %+v in another", a, b)
+	}
+	ids, names := map[string]bool{}, map[string]bool{}
+	for range 8 {
+		token := w.opensOffice(visitor, w.offer).AccessToken
+		p := ask(w.offer, token)
+		if again := ask(w.offer, token); again != p {
+			t.Errorf("a visitor is %+v, and then %+v", p, again)
+		}
+		if !strings.HasSuffix(p.UserFriendlyName, " (visitor)") {
+			t.Errorf("a visitor is shown as %q", p.UserFriendlyName)
+		}
+		ids[p.UserId], names[p.UserFriendlyName] = true, true
+	}
+	if len(ids) != 8 || len(names) < 6 { // two of eight have one name about once in sixty times
+		t.Errorf("eight visitors have %d ids and %d names", len(ids), len(names))
+	}
+	hu := w.opensOffice(visitor, w.offer, "Accept-Language", "hu").AccessToken
+	if p := ask(w.offer, hu); !strings.HasSuffix(p.UserFriendlyName, " (látogató)") {
+		t.Errorf("a visitor is shown in Hungarian as %q", p.UserFriendlyName)
+	}
+}
+
 func TestShownName(t *testing.T) {
+	s := &Server{nameKey: nameKey(secret)}
+	made := nickname.For(s.nameKey, "member|u-reka", text.English)
 	for name, want := range map[string]string{
-		"": "Member", " \t ": "Member", "Réka": "Réka", " Réka Nagy ": "Réka Nagy", "reka@example.com": "Member", " reka@example.com ": "Member",
-		"Réka <reka@example.com>": "Member", "Réka, reka@example.com.": "Member", `"reka@example.com"`: "Member", "<reka@example.com>": "Member",
+		"": made, " \t ": made, "Réka": "Réka", " Réka Nagy ": "Réka Nagy", "reka@example.com": made, " reka@example.com ": made,
+		"Réka <reka@example.com>": made, "Réka, reka@example.com.": made, `"reka@example.com"`: made, "<reka@example.com>": made,
 		"@reka": "@reka", "Réka @ Sales": "Réka @ Sales", "Réka@": "Réka@",
 	} {
 		c := call{member: members.Member{UserID: "u-reka", Email: "reka@example.com", DisplayName: name}}
-		if got := shownName(c, text.English); got != want {
+		if got := s.shownName(c, "", text.English); got != want {
 			t.Errorf("%q is shown as %q, want %q", name, got, want)
 		}
 	}
-	if got := shownName(call{}, text.Hungarian); got != "Tag" {
-		t.Errorf("nobody's name is shown as %q", got)
+	if made == nickname.For(nameKey("another secret"), "member|u-reka", text.English) {
+		t.Error("the name does not depend on the secret")
 	}
 }
 
@@ -828,7 +872,7 @@ func TestOfficeTakesNoOutsidersWithoutAnAddressForThem(t *testing.T) {
 			without(w)
 			w.s.editors[0] = w.s.officeEditor()
 			w.h = w.s.Handler()
-			for _, c := range []office.Claims{{Kind: office.Guest, ID: w.guest.ID}, {Kind: office.Link, ID: w.link.ID}} {
+			for _, c := range []office.Claims{{Kind: office.Guest, ID: w.guest.ID, Opening: office.NewOpening()}, {Kind: office.Link, ID: w.link.ID, Opening: office.NewOpening()}} {
 				c.ItemID = w.offer.ID
 				for _, op := range []wopiOp{wopiInfo, wopiGet, wopiPut, wopiNaming} {
 					w.answered(string(c.Kind), op, w.offer, w.signed(c), 404)

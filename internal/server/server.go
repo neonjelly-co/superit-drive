@@ -123,6 +123,8 @@ type Server struct {
 	// in its address for outsiders, and personKey makes the ids it knows people by.
 	office                          *OfficeConfig
 	officeKey, ticketKey, personKey []byte
+	// nameKey is the key of the names made up for people who have none to show (shownName).
+	nameKey []byte
 	// outside is what passes the editor on to guests and visitors (officeproxy.go).
 	outside outsideOffice
 	// editors are what opens files in the browser to work on them, and outsideEditors whether guests and visitors may
@@ -162,6 +164,7 @@ func New(c Config) *Server {
 		officeKey:       office.Key(c.HeaderSecret),
 		ticketKey:       office.TicketKey(c.HeaderSecret),
 		personKey:       office.PersonKey(c.HeaderSecret),
+		nameKey:         nameKey(c.HeaderSecret),
 		outside:         newOutsideOffice(),
 		outsideEditors:  c.OutsideEditors}
 	s.editors = []editor{s.officeEditor()}

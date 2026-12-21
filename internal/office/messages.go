@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 // The messages the editor's page sends over its WebSocket, as Superit Office 0.1.1 (Collabora 26.04) has them. A message
@@ -81,7 +82,7 @@ var (
 	// navigation is a key that moves about, without a character: the arrows, Home, End, Page Up and Page Down (1024 to
 	// 1031), Escape and Tab, with Shift (4096), Ctrl (8192) or Alt (16384), or none; and Ctrl with A or C.
 	navigation   = regexp.MustCompile(`^type=(?:input|up) char=0 key=([0-9]{1,5})(?: |$)`)
-	insertedFile = regexp.MustCompile(`^name=[A-Za-z0-9_-]+ type=([a-z]+)(?: width=[0-9.]+ height=[0-9.]+)?$`)
+	insertedFile = regexp.MustCompile(`^name=(\S+) type=([a-z]+)(?: width=[0-9.]+ height=[0-9.]+)?$`)
 	brokenLink   = regexp.MustCompile(`^break (?:part|section)=\S+(?: slides=1)?$`)
 )
 
@@ -109,7 +110,7 @@ func (s Sender) Passes(message []byte, whole bool) bool {
 		return ended && (rest == "list" || (s.Change && brokenLink.MatchString(rest)))
 	case "insertfile":
 		m := insertedFile.FindStringSubmatch(rest)
-		return ended && m != nil && inserted[m[1]]
+		return ended && m != nil && sentFile(m[1]) && inserted[m[2]]
 	case "commandvalues":
 		m := command.FindStringSubmatch(strings.TrimPrefix(untilQuery(rest), "command="))
 		return strings.HasPrefix(rest, "command=") && m != nil && (s.Change || (ended && viewValues[m[1]]))
@@ -127,6 +128,14 @@ func (s Sender) Passes(message []byte, whole bool) bool {
 		return s.Change || (ended && movesAbout(rest))
 	}
 	return true
+}
+
+// sentFile says whether a name is one the editor gave a file that the page sent it, such as 62694E992F922B31-clip.webm: no
+// path, and no address.
+func sentFile(escaped string) bool {
+	name, err := url.QueryUnescape(escaped)
+	return err == nil && name != "" && !strings.HasPrefix(name, ".") && !strings.ContainsAny(name, `/\:`) &&
+		!strings.ContainsFunc(name, unicode.IsControl)
 }
 
 // untilQuery is what a commandvalues message asks for, without the "&…" that may follow its name.

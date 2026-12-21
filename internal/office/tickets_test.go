@@ -52,7 +52,7 @@ func TestTickets(t *testing.T) {
 			if _, err := Check(k, ticket, now); err == nil {
 				t.Error("a ticket is read as a token")
 			}
-			token, err := Issue(k, Claims{Kind: kind, ID: 7, PlaceID: 1, ItemID: 1, Expires: now.Add(time.Hour)})
+			token, err := Issue(k, Claims{Kind: kind, ID: 7, Opening: NewOpening(), PlaceID: 1, ItemID: 1, Expires: now.Add(time.Hour)})
 			if err != nil {
 				t.Fatal(err)
 			}

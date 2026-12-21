@@ -41,8 +41,9 @@ func TestOutsidersTokens(t *testing.T) {
 	now := exp.Add(-time.Hour)
 	seen := map[string]bool{}
 	for _, c := range []Claims{
-		{Kind: Guest, ID: 7, Lang: text.Hungarian, PlaceID: 3, ItemID: 9, Expires: exp},
-		{Kind: Link, ID: 7, PlaceID: 3, ItemID: 9, Expires: exp},
+		{Kind: Guest, ID: 7, Opening: "ABCDEFGHIJKLMNOPQRSTUVWXYZ", Lang: text.Hungarian, PlaceID: 3, ItemID: 9, Expires: exp},
+		{Kind: Link, ID: 7, Opening: "ABCDEFGHIJKLMNOPQRSTUVWXYZ", PlaceID: 3, ItemID: 9, Expires: exp},
+		{Kind: Link, ID: 7, Opening: NewOpening(), PlaceID: 3, ItemID: 9, Expires: exp},
 		// Members whose user ids look like an outsider's token.
 		{Kind: Member, UserID: "guest", PlaceID: 7, ItemID: 9, Expires: exp},
 		{Kind: Member, UserID: "7", Lang: text.Hungarian, PlaceID: 3, ItemID: 9, Expires: exp},
@@ -89,22 +90,27 @@ func TestTokensThatAreNotIssuedOrRead(t *testing.T) {
 		{Kind: Member, UserID: "u|reka", PlaceID: 3, ItemID: 9, Expires: exp},
 		{Kind: Member, UserID: "guest|7", PlaceID: 3, ItemID: 9, Expires: exp},
 		{Kind: Member, UserID: "u-reka", ID: 7, PlaceID: 3, ItemID: 9, Expires: exp},
-		{Kind: Guest, PlaceID: 3, ItemID: 9, Expires: exp},
-		{Kind: Guest, ID: -7, PlaceID: 3, ItemID: 9, Expires: exp},
-		{Kind: Link, ID: 7, UserID: "u-reka", PlaceID: 3, ItemID: 9, Expires: exp},
-		{Kind: "visitor", ID: 7, PlaceID: 3, ItemID: 9, Expires: exp},
-		{Kind: Link, ID: 7, ItemID: 9, Expires: exp},
-		{Kind: Link, ID: 7, PlaceID: 3, Expires: exp},
-		{Kind: Link, ID: 7, PlaceID: 3, ItemID: 9},
+		{Kind: Member, UserID: "u-reka", Opening: NewOpening(), PlaceID: 3, ItemID: 9, Expires: exp},
+		{Kind: Guest, ID: 7, PlaceID: 3, ItemID: 9, Expires: exp},
+		{Kind: Link, ID: 7, Opening: "a|b", PlaceID: 3, ItemID: 9, Expires: exp},
+		{Kind: Guest, Opening: NewOpening(), PlaceID: 3, ItemID: 9, Expires: exp},
+		{Kind: Guest, ID: -7, Opening: NewOpening(), PlaceID: 3, ItemID: 9, Expires: exp},
+		{Kind: Link, ID: 7, Opening: NewOpening(), UserID: "u-reka", PlaceID: 3, ItemID: 9, Expires: exp},
+		{Kind: "visitor", ID: 7, Opening: NewOpening(), PlaceID: 3, ItemID: 9, Expires: exp},
+		{Kind: Link, ID: 7, Opening: NewOpening(), ItemID: 9, Expires: exp},
+		{Kind: Link, ID: 7, Opening: NewOpening(), PlaceID: 3, Expires: exp},
+		{Kind: Link, ID: 7, Opening: NewOpening(), PlaceID: 3, ItemID: 9},
 	} {
 		if token, err := Issue(key, c); err == nil {
 			t.Errorf("%+v was issued as %s", c, token)
 		}
 	}
 	// Signed with the right key all the same.
-	for _, payload := range []string{"", "|3|9|1796767200", "|3|9|1796767200|en", "7|3|9|1796767200|", "7|3|9|1796767200|de", "7|3|9|1796767200|en|", "visitor|7|3|9|1796767200|en", "guest|0|3|9|1796767200|en",
-		"guest|x|3|9|1796767200|en", "guest|7|3|9|1796767200|", "link|7|3|9|1796767200|de", "link|7|0|9|1796767200|en", "link|7|3|9|x|en",
-		"member|7|3|9|1796767200|en", "link|7|3|9|1796767200|en|more"} {
+	const one = "|ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	for _, payload := range []string{"", "|3|9|1796767200", "|3|9|1796767200|en", "7|3|9|1796767200|", "7|3|9|1796767200|de", "7|3|9|1796767200|en|",
+		"guest|7|3|9|1796767200|en", "guest|7|3|9|1796767200|en|", "guest|7|3|9|1796767200|en|x", "visitor|7|3|9|1796767200|en" + one, "guest|0|3|9|1796767200|en" + one,
+		"guest|x|3|9|1796767200|en" + one, "guest|7|3|9|1796767200|" + one, "link|7|3|9|1796767200|de" + one, "link|7|0|9|1796767200|en" + one, "link|7|3|9|x|en" + one,
+		"member|7|3|9|1796767200|en" + one, "link|7|3|9|1796767200|en" + one + "|more"} {
 		body := base64.RawURLEncoding.EncodeToString([]byte(payload))
 		if c, err := Check(key, body+"."+sign(key, body), exp.Add(-time.Hour)); err == nil {
 			t.Errorf("%q was read as %+v", payload, c)

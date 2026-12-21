@@ -2,9 +2,11 @@ package office
 
 import (
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -33,12 +35,20 @@ type Claims struct {
 	// UserID is a member's, and ID a guest's or a public link's in the index.
 	UserID string
 	ID     int64
+	// Opening is, for a guest or a visitor, a word made up for this one time that a file is opened (NewOpening): it tells
+	// the people apart who came with one link. A member's token has none.
+	Opening string
 	// Lang is the language they opened the file in: the editor's calls do not say it.
 	Lang    text.Lang
 	PlaceID int64
 	ItemID  int64
 	Expires time.Time
 }
+
+// NewOpening is an Opening that no other token has.
+func NewOpening() string { return rand.Text() }
+
+var opening = regexp.MustCompile(`^[A-Z2-7]{26}$`)
 
 // ErrToken is a token that is not one this Drive issued, or that has run out.
 var ErrToken = errors.New("the office token is not valid")
@@ -57,7 +67,7 @@ func keyFor(headerSecret, label string) []byte {
 // Issue signs a token that says c. A user id that holds "|" cannot be issued: the token would not be read back as the same
 // id.
 //
-// A member's token has five parts, and a guest's or a visitor's six, the first of them the kind. So no token is ever read
+// A member's token has five parts, and a guest's or a visitor's seven, the first of them the kind. So no token is ever read
 // as one of another kind, whatever a member's user id is. (A member's from before a Drive's update has four, without the
 // language: whoever had a file open then goes on.)
 func Issue(key []byte, c Claims) (string, error) {
@@ -67,10 +77,10 @@ func Issue(key []byte, c Claims) (string, error) {
 	file := strconv.FormatInt(c.PlaceID, 10) + "|" + strconv.FormatInt(c.ItemID, 10) + "|" + strconv.FormatInt(c.Expires.UTC().Unix(), 10)
 	var payload string
 	switch {
-	case c.Kind == Member && c.UserID != "" && !strings.Contains(c.UserID, "|") && c.ID == 0:
+	case c.Kind == Member && c.UserID != "" && !strings.Contains(c.UserID, "|") && c.ID == 0 && c.Opening == "":
 		payload = c.UserID + "|" + file + "|" + c.Lang.Code()
-	case (c.Kind == Guest || c.Kind == Link) && c.ID > 0 && c.UserID == "":
-		payload = string(c.Kind) + "|" + strconv.FormatInt(c.ID, 10) + "|" + file + "|" + c.Lang.Code()
+	case (c.Kind == Guest || c.Kind == Link) && c.ID > 0 && c.UserID == "" && opening.MatchString(c.Opening):
+		payload = string(c.Kind) + "|" + strconv.FormatInt(c.ID, 10) + "|" + file + "|" + c.Lang.Code() + "|" + c.Opening
 	default:
 		return "", ErrToken
 	}
@@ -106,11 +116,11 @@ func Check(key []byte, token string, now time.Time) (Claims, error) {
 			return Claims{}, ErrToken
 		}
 		parts = parts[1:4]
-	case 6:
-		c.Kind = Kind(parts[0])
+	case 7:
+		c.Kind, c.Opening = Kind(parts[0]), parts[6]
 		c.ID, err = strconv.ParseInt(parts[1], 10, 64)
 		c.Lang, ok = text.Parse(parts[5])
-		if err != nil || c.ID <= 0 || !ok || (c.Kind != Guest && c.Kind != Link) {
+		if err != nil || c.ID <= 0 || !ok || !opening.MatchString(c.Opening) || (c.Kind != Guest && c.Kind != Link) {
 			return Claims{}, ErrToken
 		}
 		parts = parts[2:5]

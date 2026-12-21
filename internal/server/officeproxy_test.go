@@ -649,7 +649,7 @@ func TestTickets(t *testing.T) {
 	other := editorAt{base: guest.base, src: g.opened(anna, g.minutes).src, token: guest.token}
 	for name, e := range map[string]editorAt{"another person's token": mixed, "another file's token": other, "no token": {guest.base, guest.src, ""},
 		"a member's token": {guest.base, guest.src, g.opensOffice(bence, g.offer).AccessToken}, "a token made up": {guest.base, guest.src, flipped(guest.token)},
-		"a token that ended": {guest.base, guest.src, g.signed(office.Claims{Kind: office.Guest, ID: g.guest.ID, ItemID: g.offer.ID, Expires: time.Now()})}} {
+		"a token that ended": {guest.base, guest.src, g.signed(office.Claims{Kind: office.Guest, ID: g.guest.ID, Opening: office.NewOpening(), ItemID: g.offer.ID, Expires: time.Now()})}} {
 		if got := g.do("POST", e.page(), e.form(), "Origin", driveOrigin); got.code != 404 {
 			t.Errorf("the page with %s: %d", name, got.code)
 		}
@@ -817,7 +817,7 @@ func TestHowManyOutsidersHaveFilesOpen(t *testing.T) {
 	ticket, err := office.Ticket(g.s.ticketKey, office.Link, l.ID, time.Now())
 	g.must(err)
 	second := editorAt{base: OfficePrefix + "/" + ticket, src: wopiSrc(g.s.office.WOPI, g.place.ID, g.minutes.ID),
-		token: g.signed(office.Claims{Kind: office.Link, ID: l.ID, ItemID: g.minutes.ID})}
+		token: g.signed(office.Claims{Kind: office.Link, ID: l.ID, Opening: office.NewOpening(), ItemID: g.minutes.ID})}
 	g.connects(second)
 	if _, code, _ := g.dial(second.socket()); code != 503 {
 		t.Errorf("a sixth connection: %d", code)
