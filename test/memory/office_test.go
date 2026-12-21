@@ -159,6 +159,15 @@ func (c *client) opensOffice(t *testing.T, place, folder int64) (pages []*office
 			from = &throttled{r: r, rate: officeSlow, start: time.Now()}
 		}
 		go p.read(from)
+		// A page that says nothing for long is taken for lost. A browser's answers the editor's pings by itself.
+		go func() {
+			for !p.stop.Load() {
+				if _, err := p.conn.Write([]byte{0x8a, 0x80, 1, 2, 3, 4}); err != nil {
+					return
+				}
+				time.Sleep(20 * time.Second)
+			}
+		}()
 		pages = append(pages, p)
 	}
 	return pages

@@ -6,7 +6,7 @@ You need Go 1.27, Bun 1.3 and Docker. `make help` lists the targets.
 make build        # interface (web/dist) and binary (bin/superit-drive)
 make test         # every test (the interface's catalogue test with Bun, then Go's); needs Docker running
 make test-short   # only the tests that need no Docker
-make test-memory  # the image in a 64 MiB container under 40 downloads and 10 uploads at once (slow)
+make test-memory  # the image in a 64 MiB container under transfers, drawings and Superit Office at once (slow)
 make image        # the container image superit-drive:dev
 make notices      # THIRD-PARTY-NOTICES.txt again, after a dependency changed
 ```
@@ -54,8 +54,9 @@ and `superit-drive-test-webdav`. A third puts 110,000 files on the storage (11 f
 them all, then, while 16 downloads (half of them read slowly) and four people opening a folder of 10,000 go on over and
 over, has a share make the Drive copy its index into its data folder and onto the storage, and reports the same; it
 takes about three minutes. A fourth has as many [drawings](drawings.md#limits) open as the Drive takes, with people drawing in
-them, while the 40 downloads and 10 uploads run, and checks that nobody was cut off and every drawing was saved; it takes
-about two minutes.
+them, and as many outsiders in Superit Office (a stand-in for it) as may be, while the 40 downloads and 10 uploads run, and
+checks that nobody was cut off and every drawing was saved; it takes about two minutes. `DRIVE_TEST_MEMORY=96m` gives its
+container another limit.
 
 The harness builds the Drive with the build tag `testclock`, which is the only difference from a released Drive: in
 it, `SUPERIT_DRIVE_TEST_CLOCK_SHIFT` (a Go duration such as `744h`) moves the Drive's clock forward, so a test can

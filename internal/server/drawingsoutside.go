@@ -99,13 +99,11 @@ func (s *Server) drawingHasRoom(w http.ResponseWriter, r *http.Request, c call) 
 func (s *Server) visitorDrawing(w http.ResponseWriter, r *http.Request, c call) {
 	e, ok := s.editorFor(c.item.Name, true)
 	if c.item.Folder || !ok || e.name != drawingsName {
-		w.Header().Set("Content-Security-Policy", visitorPolicy)
 		s.refuse(w, r, http.StatusNotFound, notHere)
 		return
 	}
 	page, err := fs.ReadFile(s.ui, "visitor.html")
 	if err != nil {
-		w.Header().Set("Content-Security-Policy", visitorPolicy)
 		s.refuse(w, r, http.StatusServiceUnavailable, noInterface)
 		return
 	}

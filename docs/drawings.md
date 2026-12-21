@@ -76,7 +76,11 @@ draw all the time, all of them point around, one in eight is on a slow line, and
 33 to 35 MiB. With 40 downloads and 10 uploads of 256 MiB meanwhile it was at the container's 64 MiB, of which 25 to 27
 MiB its own memory, 15 to 28 MiB network buffers and the rest page cache, which the kernel takes back. Nobody was cut off,
 and a change was taken within 0.7 seconds at most. For that, 24 transfers are in flight at once instead of 32 while a drawing
-is open (see [Operations](operations.md#large-transfers-and-the-memory-figure)). Twice as many drawings and windows, with 12
+is open (see [Operations](operations.md#large-transfers-and-the-memory-figure)). The same test has five outsiders in
+Superit Office too, the most there may be, played by a stand-in that sends without a pause: they add 8 to 10 MiB, half of
+it network buffers. All together, about 60 MiB cannot be taken back (25 to 26 MiB the Drive's own, 29 to 32 MiB network
+buffers, 2 MiB the kernel's), whether the container may have 64 MiB or 96. So it fits into 64 MiB, with little to
+spare. Twice as many drawings and windows, with 12
 MiB in them and 32 transfers, needed 73 MiB without the page cache.
 
 ## How it works
