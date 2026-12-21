@@ -569,9 +569,21 @@ func TestEveryoneIsCutOffAtOnceAndComesBack(t *testing.T) {
 			for _, name := range names {
 				there = append(there, w.open(name, sessions.Change))
 			}
+			// Whoever comes at the very moment the room ends is told that it restarts, and their page comes again.
+			opened := func(i int) message {
+				for tries := 0; ; tries++ {
+					if m := there[i].next("open", "closed"); m.Type == "open" || m.Why != string(Restarting) || tries == 5 {
+						return m
+					}
+					<-there[i].ended
+					time.Sleep(time.Millisecond)
+					there[i] = w.open(names[i], sessions.Change)
+				}
+			}
 			for round := range 5 {
-				for i, b := range there {
-					b.next("open")
+				for i := range there {
+					opened(i)
+					b := there[i]
 					b.send(`{"type":"change","n":1,"elements":[%s]}`, el(names[i], fmt.Sprintf("a%d", i), round+1, 1, ""))
 					b.next("taken")
 				}
@@ -583,8 +595,9 @@ func TestEveryoneIsCutOffAtOnceAndComesBack(t *testing.T) {
 					there[i] = w.open(name, sessions.Change)
 				}
 			}
-			for _, b := range there {
-				m := b.next("open", "closed")
+			for i := range there {
+				m := opened(i)
+				b := there[i]
 				if m.Type != "open" || len(m.Elements) != 3 {
 					t.Fatalf("back after %v: %+v", after, m)
 				}
