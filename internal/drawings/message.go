@@ -19,8 +19,9 @@ import (
 //	      the drawing as it is: once, first of all. images are those the Drive has.
 //	{"type": "change", "elements": […], "appState": {…}}
 //	      what others changed since: whole elements, to be merged. Any number of changes to one come as its last.
-//	{"type": "taken", "n": 7, "refused": [{"id": "…", "why": "full" | "invalid"}]}
+//	{"type": "taken", "n": 7, "refused": [{"id": "…", "why": "full" | "invalid" | "view"}]}
 //	      every change up to number 7 was dealt with. A refused element is not in the drawing, and will not be saved.
+//	      "view": this person may only watch, and no longer did when it came. Without an id it is the settings.
 //	{"type": "image", "why": ""}
 //	      the next image sent was taken, or why not: "full", "invalid" or "failed". One for each, in their order.
 //	{"type": "save", "state": "saved" | "waiting" | "failed", "why": "full" | "busy" | "storage" | "no-access"}
@@ -73,6 +74,7 @@ const (
 	whyFull    = "full"
 	whyInvalid = "invalid"
 	whyFailed  = "failed"
+	whyView    = "view"
 )
 
 type refusal struct {

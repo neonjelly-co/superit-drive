@@ -415,7 +415,9 @@ func TestAViewerChangesNothing(t *testing.T) {
 			t.Fatalf("opened as %+v", m)
 		}
 		vera.send(`{"type":"change","n":1,"elements":[%s],"appState":{"viewBackgroundColor":"#000000"}}`, el("v", "a0", 1, 1, ""))
-		vera.next("taken")
+		if m := vera.next("taken"); fmt.Sprint(m.Refused) != "[{v view} { view}]" {
+			t.Fatalf("taken as %+v", m)
+		}
 		vera.in <- frame{true, []byte(picture("f1", 10))}
 		vera.next("image")
 		reka.send(`{"type":"change","n":1,"elements":[%s]}`, el("a", "a0", 1, 1, ""))
@@ -427,8 +429,10 @@ func TestAViewerChangesNothing(t *testing.T) {
 		if m := reka.next("may"); m.May != "view" {
 			t.Fatalf("told %+v", m)
 		}
-		reka.send(`{"type":"change","n":2,"elements":[%s]}`, el("late", "a1", 1, 1, ""))
-		for reka.next("taken").N != 2 {
+		// What was on its way then is refused, and they are told; what had been taken before is not.
+		reka.send(`{"type":"change","n":2,"elements":[%s,%s]}`, el("a", "a0", 1, 1, ""), el("late", "a1", 1, 1, ""))
+		if m := reka.next("taken"); m.N != 2 || fmt.Sprint(m.Refused) != "[{late view}]" {
+			t.Fatalf("taken as %+v", m)
 		}
 		vera.session.Lost(sessions.Nothing)
 		if m := vera.next("closed"); m.Why != string(NoAccess) {

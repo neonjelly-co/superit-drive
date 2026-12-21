@@ -190,6 +190,57 @@ describe("an open drawing", () => {
 	});
 });
 
+describe("someone who may only watch from one moment to the next", () => {
+	test("is told that what was on its way is not in the drawing, a deletion and a setting too", async () => {
+		for (const [change, refused] of [
+			[el("a", 4), "a"],
+			[el("a", 4, { isDeleted: true }), "a"],
+			[el("new"), "new"],
+			[undefined, ""],
+		] as const) {
+			const { c, page, last, drawn } = await open({ elements: [el("a", 3)] });
+			if (!change) page.set = { viewBackgroundColor: "#000" };
+			drawn(...(change ? [change] : []));
+			await soon();
+			last().says({ type: "may", may: "view" });
+			last().takes([{ id: refused, why: "view" }]);
+			expect(c.status).toMatchObject({ canChange: false, unsent: true, refused: undefined });
+			expect(c.wouldLose()).toBe(true);
+			await soon();
+			expect(last().changes().length).toBe(1);
+			c.dispose();
+		}
+	});
+
+	test("is told nothing when the Drive had taken it", async () => {
+		const { c, last, drawn } = await open();
+		drawn(el("a"));
+		await soon();
+		last().takes();
+		last().says({ type: "may", may: "view" });
+		expect(c.status).toMatchObject({ canChange: false, unsent: false });
+	});
+
+	test("is not told of it any more when somebody else has changed the same since", async () => {
+		const { c, last, drawn } = await open({ elements: [el("a", 3)] });
+		drawn(el("a", 4));
+		await soon();
+		last().says({ type: "may", may: "view" });
+		last().takes([{ id: "a", why: "view" }]);
+		last().says({ type: "change", elements: [el("a", 5)] });
+		await soon();
+		expect(c.status.unsent).toBe(false);
+	});
+
+	test("is told when all access went with it", async () => {
+		const { c, last, drawn } = await open({ elements: [el("a", 3)] });
+		drawn(el("a", 4, { isDeleted: true }));
+		await soon();
+		last().says({ type: "closed", why: "no-access" });
+		expect(c.status).toMatchObject({ phase: "ended", unsent: true });
+	});
+});
+
 describe("a connection that is lost", () => {
 	test("is made again, and what the Drive lacks is sent then: also what it never confirmed", async () => {
 		const { c, page, sockets, last, drawn } = await open();

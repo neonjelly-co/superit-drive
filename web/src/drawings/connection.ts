@@ -52,7 +52,7 @@ export type Status = {
 	/** The file: "saved" holds what the Drive has, "waiting" will, "failed" could not be written (saveWhy). */
 	save: "saved" | "waiting" | "failed";
 	saveWhy?: Reason;
-	/** Set when the Drive does not take something that is drawn here: "full" or "invalid". */
+	/** Set when the Drive does not take something that is drawn here: "full" or "invalid". For a viewer unsent says it. */
 	refused?: Reason;
 };
 
@@ -109,9 +109,10 @@ export class Connection {
 	private sentImages: string[] = [];
 	private refusedImages = new Set<string>();
 	private wanted = new Set<string>();
-	/** Changes not yet answered: the elements in each, by its number. */
-	private sent = new Map<number, string[]>();
+	/** Changes not yet answered: the elements in each, by its number, with what the Drive had of them before. */
+	private sent = new Map<number, Map<string, Known | undefined>>();
 	private n = 0;
+	/** What the Drive refused, by element ("" for the settings), until it takes it after all. */
 	private refused = new Map<string, Reason>();
 	/** When an element began to wait for its image. */
 	private waiting = new Map<string, number>();
@@ -232,7 +233,12 @@ export class Connection {
 	/** What was on its way over the last connection never arrived, for all this side knows. */
 	private forget() {
 		this.ready = false;
-		for (const ids of this.sent.values()) for (const id of ids) this.known.delete(id);
+		for (const [, had] of [...this.sent].reverse()) {
+			for (const [id, known] of had) {
+				if (known) this.known.set(id, known);
+				else this.known.delete(id);
+			}
+		}
 		for (const id of this.sentImages) this.there.delete(id);
 		this.sent.clear();
 		this.sentImages = [];
@@ -308,27 +314,34 @@ export class Connection {
 		const here = new Map(this.canvas.elements().map((e) => [e.id, e]));
 		for (const e of elements) {
 			const mine = here.get(e.id);
-			if (mine && newer(e, knownOf(mine))) this.later.set(e.id, e);
-			else this.later.delete(e.id);
+			if (mine && newer(e, knownOf(mine))) {
+				this.later.set(e.id, e);
+				continue;
+			}
+			this.later.delete(e.id);
+			// Of this person's change that the Drive refused nothing is left here.
+			if (mine && !newer(mine, knownOf(e)) && this.refused.get(e.id) === "view") this.refused.delete(e.id);
 		}
 	}
 
 	private taken(n: number, refused: { id: string; why: Reason }[]) {
-		for (const [number, ids] of this.sent) {
+		for (const [number, had] of this.sent) {
 			if (number > n) continue;
 			this.sent.delete(number);
-			for (const id of ids) this.refused.delete(id);
+			for (const id of had.keys()) this.refused.delete(id);
 		}
 		if (refused.length > 0) {
 			const deleted = new Set(this.canvas.elements().filter((e) => e.isDeleted).map((e) => e.id));
-			for (const { id, why } of refused) if (!deleted.has(id)) this.refused.set(id, why);
+			// A shape that is gone here need not go into the drawing; but one that this person deleted is still in it.
+			for (const { id, why } of refused) if (why === "view" || !deleted.has(id)) this.refused.set(id, why);
 		}
 		this.noteRefused();
 		this.push();
 	}
 
 	private noteRefused() {
-		const [why] = this.refused.values();
+		// "view" is told as what it is: unsent, by someone who may only watch.
+		const why = [...this.refused.values()].find((w) => w !== "view");
 		if (this.refusedImages.size > 0) {
 			const used = new Set(this.canvas.elements().filter((e) => !e.isDeleted).map((e) => e.fileId));
 			for (const id of this.refusedImages) if (!used.has(id)) this.refusedImages.delete(id);
@@ -379,7 +392,7 @@ export class Connection {
 			return;
 		}
 		let batch: string[] = [];
-		let ids: string[] = [];
+		let ids = new Map<string, Known | undefined>();
 		let size = 0;
 		let appState = this.settingsChanged();
 		const send = () => {
@@ -390,7 +403,7 @@ export class Connection {
 			this.owe();
 			this.knownSettings = { ...this.knownSettings, ...appState };
 			batch = [];
-			ids = [];
+			ids = new Map();
 			size = 0;
 			appState = {};
 		};
@@ -403,6 +416,7 @@ export class Connection {
 			if (!this.due(e)) continue;
 			if (this.sent.size >= AHEAD) break; // more goes when these are answered
 			const text = JSON.stringify(e);
+			const had = this.known.get(e.id);
 			this.known.set(e.id, knownOf(e));
 			// Each character is a byte or more.
 			if (text.length * 3 > this.limits.message && new TextEncoder().encode(text).length > this.limits.message - 1024) {
@@ -411,7 +425,7 @@ export class Connection {
 			}
 			if (size + text.length > BATCH) send();
 			batch.push(text);
-			ids.push(e.id);
+			ids.set(e.id, had);
 			size += text.length;
 		}
 		send();

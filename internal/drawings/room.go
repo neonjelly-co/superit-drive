@@ -472,7 +472,7 @@ func (r *room) change(from *Session, m *fromBrowser) {
 		return // they are being told
 	}
 	if !from.mayChange() {
-		from.taken(m.n, nil)
+		from.taken(m.n, r.notTheirs(m))
 		return
 	}
 	var changed []string
@@ -514,6 +514,21 @@ func (r *room) change(from *Session, m *fromBrowser) {
 		}
 	}
 	r.edited(from)
+}
+
+// notTheirs refuses what a person who may only watch sent: it may have been on its way when they became one, and they
+// are to know that it is lost. What the drawing has already is not, so that sending it again tells them nothing wrong.
+func (r *room) notTheirs(m *fromBrowser) []refusal {
+	refused := m.refused
+	for _, e := range m.elements {
+		if old := r.d.elements[e.id]; old == nil || e.newer(old) {
+			refused = append(refused, refusal{e.id, whyView})
+		}
+	}
+	if len(m.settings) > 0 {
+		refused = append(refused, refusal{"", whyView})
+	}
+	return refused
 }
 
 // edited notes that the drawing is no longer what the file holds, and who did it. Call it with mu held.
