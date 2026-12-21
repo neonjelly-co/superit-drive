@@ -364,8 +364,8 @@ var places = map[string]*Place{
 var everyAction = []Action{Enter, SeeUsage, MakeSharedFolder, Oversee, List, Download, Edit, Upload, MakeFolder, Rename, Move,
 	MoveOut, MoveIn, Delete, SeeTrash, Restore, SeeAccess, Share, MakeLink, ManageLink, InviteGuest, ManageAccess,
 	SwitchSharingOutside, DeleteSharedFolder, RestoreSharedFolder, HandOverHeld, DeleteHeld, EnterThroughLink,
-	SeeThroughLink, DownloadThroughLink, UploadThroughLink, SignInAsGuest, EnterAsGuest, ListAsGuest, DownloadAsGuest,
-	UploadAsGuest, MakeFolderAsGuest, RenameAsGuest, MoveAsGuest, DeleteAsGuest}
+	SeeThroughLink, DownloadThroughLink, OpenThroughLink, UploadThroughLink, SignInAsGuest, EnterAsGuest, ListAsGuest,
+	DownloadAsGuest, OpenAsGuest, EditAsGuest, UploadAsGuest, MakeFolderAsGuest, RenameAsGuest, MoveAsGuest, DeleteAsGuest}
 
 // What the spec gives each role, written out here rather than taken from the package.
 var (
@@ -393,16 +393,17 @@ var (
 	sharedEditorAtItem   = append(slices.Clone(editorAtItem), MoveIn)
 	sharedEditorInFolder = append(slices.Clone(editorInFolder), MoveIn)
 	sharedAllAtItem      = append(slices.Clone(allAtItem), MoveIn)
-	// What a visitor may do through a view link that counts where they are: see and download, nothing else; and at the
-	// link's own item, open its page too (viewing).
-	throughALink = []Action{SeeThroughLink, DownloadThroughLink}
+	// What a visitor may do through a view link that counts where they are: see, download and open to read, nothing else;
+	// and at the link's own item, open its page too (viewing).
+	throughALink = []Action{SeeThroughLink, DownloadThroughLink, OpenThroughLink}
 	// What a visitor may do through an upload-only link that counts, at its own item, a folder: open its page and send
 	// files in. Nothing inside it, and nothing that shows what is there.
 	sendingIn = []Action{EnterThroughLink, UploadThroughLink}
-	// What a guest may do where an invitation to them counts: a viewer sees and downloads; an editor also uploads and
-	// makes folders; and inside what they were given, also renames, moves and deletes.
-	guestViewer         = []Action{ListAsGuest, DownloadAsGuest}
-	guestEditorAtItem   = append(slices.Clone(guestViewer), UploadAsGuest, MakeFolderAsGuest)
+	// What a guest may do where an invitation to them counts: a viewer sees, downloads and opens to read; an editor also
+	// changes a file's contents, uploads and makes folders; and inside what they were given, also renames, moves and
+	// deletes.
+	guestViewer         = []Action{ListAsGuest, DownloadAsGuest, OpenAsGuest}
+	guestEditorAtItem   = append(slices.Clone(guestViewer), EditAsGuest, UploadAsGuest, MakeFolderAsGuest)
 	guestEditorInFolder = append(slices.Clone(guestEditorAtItem), RenameAsGuest, MoveAsGuest, DeleteAsGuest)
 	// Sharing outside the project: what is not done where it is switched off.
 	outside = []Action{MakeLink, InviteGuest}
@@ -881,6 +882,10 @@ func TestTheRulesHangTogether(t *testing.T) {
 				if may(Edit) != wantEdit {
 					t.Errorf("%s: may edit %v, role %s: want %v", where, may(Edit), role, wantEdit)
 				}
+				// A guest's is their own action, by their role there; a visitor has none that changes anything.
+				if may(EditAsGuest) != (p.Link == nil && p.Guest != nil && role == Editor) {
+					t.Errorf("%s: may edit as a guest %v, role %s", where, may(EditAsGuest), role)
+				}
 				if may(Share) && !may(SeeAccess) {
 					t.Errorf("%s may share but not see who has access", where)
 				}
@@ -914,7 +919,7 @@ func TestTheRulesHangTogether(t *testing.T) {
 					t.Errorf("%s may see the trash but not delete and restore what is in the top folder", where)
 				}
 				for _, a := range []Action{Edit, Rename, Move, MoveOut, Delete, Restore, Share, MakeLink, ManageLink, EnterThroughLink,
-					SeeThroughLink, DownloadThroughLink, UploadThroughLink} {
+					SeeThroughLink, DownloadThroughLink, OpenThroughLink, UploadThroughLink} {
 					if may(a) {
 						t.Errorf("%s may %s, which concerns an item, in a top folder", where, a)
 					}
@@ -974,8 +979,8 @@ func TestTheRulesHangTogether(t *testing.T) {
 						t.Errorf("%s may %s, which is not at the item of their link itself", where, a)
 					}
 				}
-				if p.Link.Kind == UploadLink && (may(SeeThroughLink) || may(DownloadThroughLink)) {
-					t.Errorf("%s, with an upload-only link, may see or download", where)
+				if p.Link.Kind == UploadLink && (may(SeeThroughLink) || may(DownloadThroughLink) || may(OpenThroughLink)) {
+					t.Errorf("%s, with an upload-only link, may see, download or open", where)
 				}
 				if may(UploadThroughLink) != (p.Link.Kind == UploadLink && p.Link.Folder && may(EnterThroughLink)) {
 					t.Errorf("%s: may send files in %v, may open the link's page %v, with a link of kind %q on a folder %v", where,
@@ -989,7 +994,7 @@ func TestTheRulesHangTogether(t *testing.T) {
 			// they may also do at anything in it. (Restoring depends on who deleted each item.) So does a link, and so does
 			// an invitation.
 			for _, a := range append([]Action{List, Download, Upload, MakeFolder, Rename, Move, MoveOut, MoveIn, Delete, SeeAccess, Share,
-				MakeLink, ManageLink, InviteGuest, SeeThroughLink, DownloadThroughLink}, AsAGuestAtAnItem...) {
+				MakeLink, ManageLink, InviteGuest, SeeThroughLink, DownloadThroughLink, OpenThroughLink}, AsAGuestAtAnItem...) {
 				if len(l.Path) == 0 && (a == Rename || a == Move || a == MoveOut || a == Delete || a == Share || a == MakeLink || a == ManageLink || a == InviteGuest) {
 					continue
 				}

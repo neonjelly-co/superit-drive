@@ -46,7 +46,8 @@
 //     not a viewer. A link is on a file or folder, never on a place's top folder, one per item.
 //   - A visitor is someone who opened a public link: a person of their own kind, never a member, whatever else is
 //     known about them. A link is of one of two kinds. Through a view link they may open its page (EnterThroughLink),
-//     see the link's item and everything inside it, and download them (SeeThroughLink, DownloadThroughLink). Through an
+//     see the link's item and everything inside it, download them (SeeThroughLink, DownloadThroughLink), and open a file
+//     in an editor to read it (OpenThroughLink), never to change it. Through an
 //     upload-only link, which only a folder has, they may open its page and put new files into that folder itself
 //     (UploadThroughLink), and nothing else: they see nothing of what is in it, not even its names, never download,
 //     and never reach a folder inside it. Nothing beside the link's item or above it, and none of what members do,
@@ -58,8 +59,9 @@
 //     code: a person of their own kind, never a member and never "everyone in the project", whatever else is known about
 //     them. Whoever may share a file or folder may invite a guest to it (InviteGuest), as viewer or editor, with an end
 //     date if they like, while sharing outside the project is on there. A guest does only what the actions for guests
-//     (AsAGuest) let them, and only at or inside an item given to them: a viewer opens and downloads; an editor also
-//     uploads and makes folders, and renames, moves and deletes what is inside what they were given. Never anything at a
+//     (AsAGuest) let them, and only at or inside an item given to them: a viewer opens and downloads, in an editor too; an
+//     editor also changes the contents of a file there, uploads and makes folders, and renames, moves and deletes what is
+//     inside what they were given. Never anything at a
 //     place's top folder, never sharing, never a link, never the trash, never who has access. An invitation counts while
 //     its item is live and its place open, before its end date, and while sharing outside the project is on there; in a
 //     My files it is its giver's share, as a link is: it counts only while they may still share its item.
@@ -316,9 +318,10 @@ const (
 	// Download is reading content: a file's, or everything in a folder (the place's top folder, or a folder item) as
 	// one zip. Access only widens down the tree, so whoever may download a folder may download everything in it.
 	Download Action = "download"
-	// Edit is changing the contents of a file in place: a save from the office editor. It concerns an item, and needs
-	// being an editor of that item, not the right to add to the folder it is in. It never creates, renames, moves or
-	// deletes anything, and the old bytes are not kept. A viewer may not, and neither may a guest or a visitor.
+	// Edit is changing the contents of a file in place: a save from an editor. It concerns an item, and needs being an
+	// editor of that item, not the right to add to the folder it is in. It never creates, renames, moves or deletes
+	// anything, and the old bytes are not kept. A viewer may not, and neither may a visitor; a guest has an action of
+	// their own (EditAsGuest).
 	Edit Action = "edit"
 	// Upload is putting a new file into a folder (the top folder, or a folder item), which can replace a file there
 	// (the replaced one goes to the trash), or keep both under a new name. Moving something into a folder needs it too.
@@ -390,6 +393,9 @@ const (
 	// DownloadThroughLink is, for a visitor, reading content through their link: downloading a file or opening it in
 	// the browser, or downloading a folder as one zip.
 	DownloadThroughLink Action = "download-through-link"
+	// OpenThroughLink is, for a visitor with a view link, opening a file in an editor (Superit Office, say) to read it.
+	// There is no action through a link that changes a file: whatever an editor asks for, a visitor only reads.
+	OpenThroughLink Action = "open-through-link"
 	// EnterThroughLink is, for a visitor, opening the page of the item their link is on: who shared it and the item's
 	// name, then what the link lets them do there. It concerns the link's own item only, through a link of either kind.
 	EnterThroughLink Action = "enter-through-link"
@@ -409,6 +415,11 @@ const (
 	// zip.
 	ListAsGuest     Action = "list-as-guest"
 	DownloadAsGuest Action = "download-as-guest"
+	// OpenAsGuest is, for a guest, opening a file in an editor, at least to read it: whoever may download it. EditAsGuest
+	// is changing its contents there: a guest editor of the file, as Edit is for a member. (To make a new file is to
+	// upload one: UploadAsGuest.)
+	OpenAsGuest Action = "open-as-guest"
+	EditAsGuest Action = "edit-as-guest"
 	// UploadAsGuest and MakeFolderAsGuest are, for a guest editor, putting a new file (or a part of one) into a folder
 	// given to them or inside it, and making a folder there.
 	UploadAsGuest     Action = "upload-as-guest"
@@ -434,15 +445,15 @@ var AsAWhole = []Action{HandOverHeld, DeleteHeld}
 var Nowhere = []Action{Enter, SeeUsage, MakeSharedFolder, Oversee}
 
 // ThroughALink is every action a visitor may do through a public link, and only a visitor.
-var ThroughALink = []Action{EnterThroughLink, SeeThroughLink, DownloadThroughLink, UploadThroughLink}
+var ThroughALink = []Action{EnterThroughLink, SeeThroughLink, DownloadThroughLink, OpenThroughLink, UploadThroughLink}
 
 // AsAGuest is every action a guest may do, and only a guest (SignInAsGuest also anyone who is not a member).
-var AsAGuest = []Action{SignInAsGuest, EnterAsGuest, ListAsGuest, DownloadAsGuest, UploadAsGuest, MakeFolderAsGuest,
-	RenameAsGuest, MoveAsGuest, DeleteAsGuest}
+var AsAGuest = []Action{SignInAsGuest, EnterAsGuest, ListAsGuest, DownloadAsGuest, OpenAsGuest, EditAsGuest, UploadAsGuest,
+	MakeFolderAsGuest, RenameAsGuest, MoveAsGuest, DeleteAsGuest}
 
 // AsAGuestAtAnItem is every action a guest may do at an item, in the order an interface lists them.
-var AsAGuestAtAnItem = []Action{ListAsGuest, DownloadAsGuest, UploadAsGuest, MakeFolderAsGuest, RenameAsGuest,
-	MoveAsGuest, DeleteAsGuest}
+var AsAGuestAtAnItem = []Action{ListAsGuest, DownloadAsGuest, OpenAsGuest, EditAsGuest, UploadAsGuest, MakeFolderAsGuest,
+	RenameAsGuest, MoveAsGuest, DeleteAsGuest}
 
 // Decide says whether person may do action at place: in its top folder when place.Path is empty, and at the last item
 // of the path otherwise. place is nil for actions that concern no place. Anything not explicitly allowed is refused.
@@ -597,7 +608,7 @@ func throughLink(link Link, action Action, place *Place) bool {
 	own := at == len(place.Path)-1
 	switch link.Kind {
 	case ViewLink:
-		return action == SeeThroughLink || action == DownloadThroughLink || (action == EnterThroughLink && own)
+		return action == SeeThroughLink || action == DownloadThroughLink || action == OpenThroughLink || (action == EnterThroughLink && own)
 	case UploadLink:
 		// Only on a folder, only into that folder itself, and nothing that shows what is in it.
 		return link.Folder && own && (action == EnterThroughLink || action == UploadThroughLink)
@@ -615,9 +626,9 @@ func asGuest(guest Guest, action Action, place *Place) bool {
 	}
 	role := guestRole(guest, place)
 	switch action {
-	case ListAsGuest, DownloadAsGuest:
+	case ListAsGuest, DownloadAsGuest, OpenAsGuest:
 		return role == Viewer || role == Editor
-	case UploadAsGuest, MakeFolderAsGuest:
+	case EditAsGuest, UploadAsGuest, MakeFolderAsGuest:
 		return role == Editor
 	case RenameAsGuest, MoveAsGuest, DeleteAsGuest:
 		// A change to the folder the item is in: as an upload into it, as for a member. What they were given itself is
